@@ -51,7 +51,12 @@ const cases = [
   { name: '只打 tag 不建 Release（市场条目 tarball 会 404）', file: '.github/workflows/publish.yml', from: '          gh release create "$GITHUB_REF_NAME"', to: '          true # mutated: 不建 Release', expect: '发布后建 GitHub Release 并挂 tarball' },
   { name: 'README 安装说明的 tarball 停在旧版本', file: 'README.md', from: `releases/download/v${pkgVersion}/memory-lattice-${pkgVersion}.tgz`, to: 'releases/download/v0.2.2/memory-lattice-0.2.2.tgz', expect: 'README 安装说明的 tarball 版本与 package.json 一致' },
   // 回收站与二次确认（删除必须可回滚 / 必须先问用户）
-  { name: '回收站变成终态（删除后恢复不了）', file: 'lib/store.js', from: "  deleted: ['active', 'sleeping'],", to: "  deleted: [],", expect: '回收站里的记忆能恢复' },
+  { name: '回收站变成终态（删除后恢复不了）', file: 'lib/store.js', from: "  deleted: ['active', 'sleeping', 'pending', 'rejected'],", to: "  deleted: [],", expect: '回收站里的记忆能恢复' },
+  // 0.2.13 数据可靠性三修（评审问题 1/2/3）
+  { name: '恢复时不还原删除前状态（pending 直接变 active 绕过审核）', file: 'lib/store.js', from: "    const to = ['active', 'sleeping', 'pending', 'rejected'].includes(mem.deleted_from_status)\n      ? mem.deleted_from_status : fallback", to: "    const to = fallback", expect: '回收站恢复回到 pending（不绕过审核）' },
+  { name: '删除时不记录原状态', file: 'lib/store.js', from: '    patch.deleted_from_status = mem.status', to: '    patch.deleted_from_status = null', expect: '软删记录删除前状态（pending）' },
+  { name: '导入事务取消（失败会留下半截数据）', file: 'lib/importer.js', from: "  db.exec('BEGIN IMMEDIATE')\n  try {", to: "  // mutated: 不开事务，保留 try/catch 以保持语法合法\n  try {", expect: '导入失败后原数据完整（事务回滚）' },
+  { name: '/export 又推进备份水位（下载失败会漏备份）', file: 'lib/api.js', from: '        const { payload, stats } = buildPayload(root, { since: q.get(\'since\') || \'\' })\n        return json(res, 200, { ok: true, ...payload, stats })', to: '        const { payload, stats } = buildPayload(root, { since: q.get(\'since\') || \'\' })\n        writeWatermark(root, stats.watermark)\n        return json(res, 200, { ok: true, ...payload, stats })', expect: '/export 是纯读：不推进自动备份水位' },
   { name: '删除不再二次确认', file: 'src/client.jsx', from: "              if (!window.confirm('移到回收站？删除后仍可在「回收站」里恢复。')) return\n              onAct('delete', m)", to: "              onAct('delete', m)", expect: '删除前有二次确认' },
   { name: '回收站没有恢复入口', file: 'src/client.jsx', from: "            {m.status === 'deleted' && <button onClick={() => onAct('restore', m)}>恢复</button>}\n", to: "", expect: '回收站有恢复入口' },
   { name: '回收站不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`],\n", to: "", expect: '回收站是独立选项卡' },

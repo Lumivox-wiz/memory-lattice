@@ -159,6 +159,18 @@ console.log('\n[2] store + audit')
   check('恢复回到删除前的状态（沉睡卡仍沉睡）', store.getOne(ROOT, sl.id).status === 'sleeping', store.getOne(ROOT, sl.id).status)
   check('非回收站里的记忆不能恢复', store.audit.restore(ROOT, sl.id).ok === false)
 
+  // 删除前状态必须原样还回去：pending / rejected 恢复后不能被直接放进召回（绕过人工审核）
+  for (const st of ['pending', 'rejected', 'active']) {
+    const card = store.writeMemory(ROOT, { layer: 'ltm', kind: 'fact', title: `状态回滚-${st}`, body: '回滚正文', status: st })
+    store.audit.delete(ROOT, card.id)
+    const inTrash = store.getOne(ROOT, card.id)
+    check(`软删记录删除前状态（${st}）`, inTrash.deleted_from_status === st, String(inTrash.deleted_from_status))
+    const rr = store.audit.restore(ROOT, card.id)
+    const back = store.getOne(ROOT, card.id)
+    check(`回收站恢复回到 ${st}（不绕过审核）`, rr.ok === true && back.status === st && !back.deleted_at && !back.deleted_from_status,
+      JSON.stringify({ ok: rr.ok, status: back.status, deleted_at: back.deleted_at, from: back.deleted_from_status }))
+  }
+
   // 编辑 active 卡 → 退回 pending
   const r4 = store.writeMemory(ROOT, { layer: 'ltm', kind: 'fact', title: '测试事实卡', body: '内容', status: 'active' })
   store.audit.edit(ROOT, r4.id, { body: '改过的内容' })
@@ -886,6 +898,23 @@ console.log('\n[16] vector recall + import/migration + retention meta')
   const rep = importer.applyImport(iRoot, payload, { mode: 'replace', confirm: 'REPLACE' })
   check('确认后替换成功', rep.ok && rep.wiped >= 1 && rep.created === 2, JSON.stringify(rep))
 
+  // 导入事务：replace 清库后第 2 条插入故意抛错，必须整体回滚 —— 原数据一条不少
+  const txRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-import-tx-'))
+  const txDb = getDb(txRoot)
+  store.writeMemory(txRoot, { layer: 'ltm', kind: 'fact', title: '事务原有甲', body: '不能丢甲', status: 'active' })
+  store.writeMemory(txRoot, { layer: 'ltm', kind: 'fact', title: '事务原有乙', body: '不能丢乙', status: 'active' })
+  txDb.exec(`CREATE TRIGGER fail_on_second BEFORE INSERT ON memories
+    WHEN NEW.title = '会炸的第二条'
+    BEGIN SELECT RAISE(ABORT, 'boom-on-purpose'); END`)
+  const boomed = importer.applyImport(txRoot, JSON.stringify([
+    { title: '事务新甲', body: '新甲正文', status: 'active' },
+    { title: '会炸的第二条', body: '新乙正文', status: 'active' },
+  ]), { mode: 'replace', confirm: 'REPLACE' })
+  const afterBoom = txDb.prepare('SELECT title FROM memories ORDER BY id').all().map((r) => r.title)
+  check('导入中途失败返回 fail 而非吞错', boomed.ok === false && /回滚/.test(String(boomed.error)), String(boomed.error))
+  check('导入失败后原数据完整（事务回滚）', afterBoom.length === 2 && afterBoom.includes('事务原有甲') && afterBoom.includes('事务原有乙'), afterBoom.join(','))
+  txDb.exec('DROP TRIGGER fail_on_second')
+
   const arr = importer.normalizePayload([{ title: '裸数组条目', content: '来自别处的正文' }])
   check('裸数组 + content 字段也能解析', arr.ok && arr.memories[0].body === '来自别处的正文', JSON.stringify(arr.issues))
   const badJson = importer.normalizePayload('{not json')
@@ -934,8 +963,11 @@ console.log('\n[16] vector recall + import/migration + retention meta')
   check('裸请求（无令牌）读 /export 被拒', noToken.code === 401 && noToken.body.code === 'NO_SESSION', JSON.stringify(noToken.body))
   const wrongToken = await callApi(handler, '/export', { headers: { host: '127.0.0.1:3123', 'x-ml-token': 'guess' } })
   check('错误令牌被拒', wrongToken.code === 401, String(wrongToken.code))
+  const wmBeforeExport = backup.readWatermark(apiRoot)
   const withToken = await callApi(handler, '/export')
   check('带令牌可正常读 /export', withToken.code === 200 && Array.isArray(withToken.body.memories), String(withToken.code))
+  check('/export 是纯读：不推进自动备份水位', backup.readWatermark(apiRoot) === wmBeforeExport,
+    JSON.stringify({ before: wmBeforeExport, after: backup.readWatermark(apiRoot) }))
 
   const handshake = await callApi(handler, '/session', { method: 'POST', body: {}, headers: { host: '127.0.0.1:3123', origin: 'http://127.0.0.1:3123' } })
   check('握手返回令牌', handshake.code === 200 && handshake.body.token === 'test-token', JSON.stringify(handshake.body))
