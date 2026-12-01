@@ -969,6 +969,13 @@ console.log('\n[16] vector recall + import/migration + retention meta')
   check('/export 是纯读：不推进自动备份水位', backup.readWatermark(apiRoot) === wmBeforeExport,
     JSON.stringify({ before: wmBeforeExport, after: backup.readWatermark(apiRoot) }))
 
+  // /about 曾因 const q = q.get('q') 触发暂时性死区（外层 q 是 URLSearchParams）
+  const aboutOk = await callApi(handler, '/about?q=%E5%85%83%E8%AE%B0%E5%BF%86&limit=3')
+  check('/about 不再因变量遮蔽触发暂时性死区', aboutOk.code === 200 && aboutOk.body.ok === true && Array.isArray(aboutOk.body.items),
+    JSON.stringify({ code: aboutOk.code, body: aboutOk.body }))
+  const aboutEmpty = await callApi(handler, '/about')
+  check('/about 缺少查询词明确报 400', aboutEmpty.code === 400, String(aboutEmpty.code))
+
   const handshake = await callApi(handler, '/session', { method: 'POST', body: {}, headers: { host: '127.0.0.1:3123', origin: 'http://127.0.0.1:3123' } })
   check('握手返回令牌', handshake.code === 200 && handshake.body.token === 'test-token', JSON.stringify(handshake.body))
   check('握手同时下发 HttpOnly + SameSite=Strict cookie',
@@ -1274,6 +1281,23 @@ console.log('\n[18] 自动定时备份：目录越界回落 / 口令不落盘 / 
   check('配置 schema 里没有任何口令字段', !/passphrase/i.test(schemaBlock), (schemaBlock.match(/passphrase/i) || [''])[0])
   check('自动备份定时器 unref 且会被清理', /backupTimer\.unref\(\)/.test(idx) && /clearInterval\(backupTimer\)/.test(idx))
   check('口令来源常量指向环境变量', backup.BACKUP_PASS_ENV === 'MEMORY_LATTICE_BACKUP_PASSPHRASE')
+  // 0.2.14 一致性与兼容性（评审问题 5/6/7）
+  const pkgEng = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  check('node 引擎下限覆盖 node:sqlite 稳定版（>=22.13.0）',
+    pkgEng.engines?.node === '>=22.13.0' && pkgEng.dsh?.compatibility?.node === '>=22.13.0',
+    `${pkgEng.engines?.node} / ${pkgEng.dsh?.compatibility?.node}`)
+  check('自动备份计时从库里读回（重启不重置）', /let lastAutoBackupAt = readBackupStamp\(\)/.test(idx) && /getConfig\(getDb\(vaultDir\(\)\), 'lastAutoBackupAt'\)/.test(idx))
+  check('自动备份仅在成功后推进计时', (() => {
+    const iRun = idx.indexOf('const r = runAutoBackup(')
+    const iFail = idx.indexOf('if (!r.ok)', iRun)
+    const iAdv = idx.indexOf('lastAutoBackupAt = Date.now()', iFail)
+    // 推进语句必须在失败分支之后（失败 return 时不推进）
+    return iRun > 0 && iFail > iRun && iAdv > iFail
+      && /if \(!r\.ok\) \{/.test(idx.slice(iFail, iFail + 20)) // 失败分支条件未被改成永假
+      && /return/.test(idx.slice(iFail, iAdv))
+  })())
+  check('自动召回状态按会话隔离（Map + sid，非全局单例）',
+    /const recallState = new Map\(\)/.test(idx) && /stateFor\(sid \|\| lastActiveSession\)/.test(idx) && /st\.lastInjectedKey/.test(idx) && !/let lastInjectedKey/.test(idx))
 
   // ---------- ⑦ 交付纪律（CI / 发布链路不许悄悄退化）----------
   const wfDir = new URL('../.github/workflows/', import.meta.url)

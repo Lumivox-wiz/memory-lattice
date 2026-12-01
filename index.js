@@ -326,7 +326,7 @@ export function apply(ctx, config) {
         const turnText = eventsToText(events)
         const idx = turnText.lastIndexOf('用户：')
         const lastUser = idx >= 0 ? turnText.slice(idx + 3).split('\n')[0] : ''
-        if (lastUser) setLatestUser(lastUser)
+        if (lastUser) setLatestUser(lastUser, sessionId)
         if (lastUser) {
           const w = extractWorking(lastUser)
           if (w.done) completeRelated(vaultDir(), lastUser)
@@ -355,16 +355,37 @@ export function apply(ctx, config) {
   //   ① 噪声闸门：太短 / 纯寒暄 / 太久没说话 → 不联想；
   //   ② 重复抑制：与上一轮注入同一批就跳过（省钱、防复读）；
   //   ③ 字符预算：装不下就停，并标注「另有 N 条未展开」，不静默丢。
-  const latestUser = { text: '', at: 0 }
-  const setLatestUser = (text) => {
+  // 自动召回状态按会话隔离：A 对话的最新消息/去重键不能影响 B 对话。
+  // 用 Map 而非单例；拿不到 sessionId 时落到 'default'（单会话场景行为不变）。
+  const recallState = new Map()
+  const stateFor = (sid) => {
+    const k = String(sid || 'default').slice(0, 80)
+    if (!recallState.has(k)) recallState.set(k, { text: '', at: 0, lastInjectedKey: '' })
+    // 防止长期运行内存膨胀：超过 64 个会话淘汰最旧的
+    if (recallState.size > 64) recallState.delete(recallState.keys().next().value)
+    return recallState.get(k)
+  }
+  let lastActiveSession = 'default'
+  const sidFromArgs = (args) => {
+    for (const a of args) {
+      const id = a?.session?.id ?? a?.sessionId ?? a?.agent?.session?.id
+      if (id) return String(id)
+    }
+    return 'default'
+  }
+  const setLatestUser = (text, sid) => {
     const t = String(text || '').replace(/\s+/g, ' ').trim()
     if (!t) return
-    latestUser.text = t.slice(0, 600); latestUser.at = Date.now()
+    const k = String(sid || 'default').slice(0, 80)
+    lastActiveSession = k
+    const st = stateFor(k)
+    st.text = t.slice(0, 600); st.at = Date.now()
   }
   // 实时捕获用户消息（session/event 的签名在不同 DSH 版本可能不同 → 宽容解析，绝不打断宿主）
   try {
     ctx.on('session/event', (...args) => {
       try {
+        const sid = sidFromArgs(args)
         const events = []
         for (const a of args) {
           if (Array.isArray(a)) events.push(...a)
@@ -380,7 +401,7 @@ export function apply(ctx, config) {
           let text = ''
           if (typeof content === 'string') text = content
           else if (Array.isArray(content)) text = content.filter((b) => b?.type === 'text').map((b) => b.text).join(' ')
-          if (text) setLatestUser(text)
+          if (text) setLatestUser(text, sid)
         }
       } catch { /* 形状不符就放弃，turn-stopping 会兜底 */ }
     })
@@ -392,12 +413,12 @@ export function apply(ctx, config) {
     if (/^(好的?|嗯+|哦+|ok|okay|收到|谢谢|继续|可以|行|在吗|你好|早|晚安)[!。,.，？?~～]*$/i.test(s)) return false
     return /[\u4e00-\u9fff]{2,}|[a-z0-9]{3,}/i.test(q)
   }
-  let lastInjectedKey = ''
-  const autoRecallBlock = (cfg) => {
+  const autoRecallBlock = (cfg, sid) => {
     if (cfg.autoInject === false) return ''
-    const q = latestUser.text
+    const st = stateFor(sid || lastActiveSession)
+    const q = st.text
     if (!hasMeaningfulQuery(q)) return ''
-    if (Date.now() - latestUser.at > 30 * 60_000) return '' // 半小时没说话不联想（避免拿旧话题打扰新话题）
+    if (Date.now() - st.at > 30 * 60_000) return '' // 半小时没说话不联想（避免拿旧话题打扰新话题）
     let hits = []
     try {
       hits = search(vaultDir(), q, {
@@ -414,8 +435,8 @@ export function apply(ctx, config) {
     } catch { return '' }
     if (!hits.length) return ''
     const key = hits.map((h) => h.id).join(',')
-    if (key === lastInjectedKey) return '' // 重复抑制
-    lastInjectedKey = key
+    if (key === st.lastInjectedKey) return '' // 重复抑制（按会话，不跨对话误判）
+    st.lastInjectedKey = key
     try { reinforceHits(vaultDir(), hits.slice(0, 3).map((h) => h.id)) } catch { /* 强化失败不影响注入 */ }
     const budget = Number(cfg.injectMaxChars) || 1600
     const lines = []
@@ -437,8 +458,10 @@ export function apply(ctx, config) {
     ].filter(Boolean).join('\n')
   }
 
-  const buildSectionText = (cfg) => {
+  const buildSectionText = (cfg, ctxArg) => {
     const root = vaultDir()
+    // 系统提示回调可能带会话上下文（不同 DSH 版本形状不同）；宽容解析，取不到就用最近活跃会话
+    const sid = sidFromArgs([ctxArg]).replace(/^default$/, lastActiveSession)
     const blocks = [
       '你拥有一个「忆枢」记忆系统（艾宾浩斯调度的本地记忆库，位于 ' + root + '）。层次：短期记忆（STM，48h 生命期）→ 长期记忆（LTM，复习调度）；特质/偏好/目标属核心层，永不衰减。',
       '规则：',
@@ -449,7 +472,7 @@ export function apply(ctx, config) {
       '5. 禁止用文件工具直接读写记忆库文件；一切经 memory_recall / memory_write。',
     ]
     try { const wb = workingBlock(root); if (wb) blocks.push('', wb) } catch { /* 工作记忆读取失败无妨 */ }
-    try { const rb = autoRecallBlock(cfg); if (rb) blocks.push('', rb) } catch { /* 联想失败无妨 */ }
+    try { const rb = autoRecallBlock(cfg, sid); if (rb) blocks.push('', rb) } catch { /* 联想失败无妨 */ }
     if (cfg.personaEnabled !== false) {
       try {
         const persona = currentPersona(root)
@@ -468,7 +491,7 @@ export function apply(ctx, config) {
       disposeSection = ctx.systemPrompt.section({
         name: 'memory-lattice: recall',
         order: 600,
-        text: () => buildSectionText(cfg), // 函数式：每次组装提示词时求值（自动召回在这里发生）
+        text: (ctxArg) => buildSectionText(cfg, ctxArg), // 函数式：每次组装提示词时求值（自动召回在这里发生）
       })
     }
     refreshPrompt = refresh
@@ -699,14 +722,22 @@ export function apply(ctx, config) {
     // 检查频率 10 分钟一次（与夜巡同频），真跑不跑由间隔闸门决定 —— 避免把 24h 的活
     // 交给一个 24h 的 timer（精度漂移 + 启动时立即触发一次全量）。
     // 加密但环境变量没设 → 跳过本次并留 warn，**绝不静默降级成明文**。
-    let lastAutoBackupAt = 0
+    // 从库里读回上次成功时间：重启不该重置计时导致刚启动就备份一次。
+    // runAutoBackup 成功后自己会写 config，这里同步更新运行时变量，避免同一轮重复跑。
+    const readBackupStamp = () => {
+      try {
+        const raw = getConfig(getDb(vaultDir()), 'lastAutoBackupAt')
+        const ms = raw ? Date.parse(raw) : 0
+        return Number.isFinite(ms) ? ms : 0
+      } catch { return 0 }
+    }
+    let lastAutoBackupAt = readBackupStamp()
     const backupTimer = setInterval(() => {
       try {
         const cfg = cfgNow()
         if (cfg.enabled === false || cfg.backupAuto !== true) return
         const everyMs = (Math.max(Number(cfg.backupIntervalHours) || 24, 1)) * 3600_000
         if (Date.now() - lastAutoBackupAt < everyMs) return
-        lastAutoBackupAt = Date.now()
         const r = runAutoBackup(vaultDir(), {
           dir: cfg.backupDir || '',
           encrypt: cfg.backupEncrypt === true,
@@ -717,8 +748,9 @@ export function apply(ctx, config) {
             ? `已开启加密，但环境变量 ${BACKUP_PASS_ENV} 未设置`
             : (r.skipped || '未知原因')
           log('system', 'warn', `自动备份跳过：${why}（本次不写文件，也不会退化成明文）`)
-          return
+          return // 时间不推进 —— 下次检查继续尝试
         }
+        lastAutoBackupAt = Date.now() // 仅在成功后推进
         log('system', 'backup', `自动备份 ${r.mode} · ${r.stats.memories} 条 · ${Math.round(r.bytes / 1024)}KB · 保留 ${r.kept} 份${r.removed?.length ? ` · 清理旧备份 ${r.removed.length} 份` : ''}`)
       } catch (e) { log('system', 'fail', '自动备份失败：' + String(e?.message || e)) }
     }, 10 * 60_000)
