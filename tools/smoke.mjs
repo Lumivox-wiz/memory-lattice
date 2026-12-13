@@ -17,6 +17,7 @@ import * as backup from '../lib/backup.js'
 import * as retention from '../lib/retention.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
 import { groupByKind } from '../src/group.js'
+import { createPager } from '../src/pager.js'
 
 let pass = 0, fail = 0
 const failures = []
@@ -1606,6 +1607,89 @@ console.log('\n[17] v0.2.16 data integrity')
   const idxSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   check('去重回执如实说明未重复写入', idxSrc.includes("r.action === 'duplicate'") && idxSrc.includes('未重复写入'))
   check('注入只记 hits 不强化（接线）', idxSrc.includes('recordHits(vaultDir()') && !idxSrc.includes('reinforceHits(vaultDir()'))
+}
+
+
+// ============ 18. 审查修复（备份字段/强化结算/游标推进/分页重置） ============
+console.log('\n[18] review fixes')
+{
+  const day = 86400_000, t0 = Date.UTC(2026, 0, 1)
+  // 1) 备份往返：last_decay_at + content_hash 不丢（新建与同源更新两条路径）
+  const rtRoot = mkdtempSync(path.join(tmpdir(), 'ml-rt-'))
+  const rtMem = store.writeMemory(rtRoot, { layer: 'ltm', kind: 'event', title: '往返锚点条目', body: '正文', status: 'active' })
+  const hash1 = 'a'.repeat(64), anchor1 = new Date(t0 + 10 * day).toISOString()
+  getDb(rtRoot).prepare('UPDATE memories SET last_decay_at = ?, content_hash = ? WHERE id = ?').run(anchor1, hash1, rtMem.id)
+  const rtPayload = backup.buildPayload(rtRoot).payload
+  check('备份载荷含衰减锚点与指纹字段', rtPayload.memories[0].last_decay_at === anchor1 && rtPayload.memories[0].content_hash === hash1,
+    JSON.stringify(rtPayload.memories[0]))
+  const rtDst = mkdtempSync(path.join(tmpdir(), 'ml-rt-dst-'))
+  importer.applyImport(rtDst, JSON.stringify(rtPayload), { mode: 'skip' })
+  const rtRow = store.getOne(rtDst, rtMem.id)
+  check('备份往返恢复锚点与指纹一致', rtRow.last_decay_at === anchor1 && rtRow.content_hash === hash1,
+    JSON.stringify({ a: rtRow.last_decay_at, h: rtRow.content_hash }))
+  const hash2 = 'b'.repeat(64), anchor2 = new Date(t0 + 20 * day).toISOString()
+  getDb(rtRoot).prepare("UPDATE memories SET last_decay_at = ?, content_hash = ?, updated_at = ? WHERE id = ?")
+    .run(anchor2, hash2, new Date(Date.now() + day).toISOString(), rtMem.id)
+  importer.applyImport(rtDst, JSON.stringify(backup.buildPayload(rtRoot).payload), { mode: 'skip' })
+  const rtRow2 = store.getOne(rtDst, rtMem.id)
+  check('同源更新往返锚点与指纹一致', rtRow2.last_decay_at === anchor2 && rtRow2.content_hash === hash2,
+    JSON.stringify({ a: rtRow2.last_decay_at, h: rtRow2.content_hash }))
+
+  // 2) 强化前结算衰减：逾期40天 event 强度1.0 先衰减到0.5 再增益（≈0.62），不是从1.0往上加
+  const stRoot = mkdtempSync(path.join(tmpdir(), 'ml-settle-'))
+  const stDb = getDb(stRoot)
+  const idS = Number(stDb.prepare(`INSERT INTO memories (layer,kind,title,body,status,strength,ease,interval_hours,due_at,last_review_at)
+    VALUES ('ltm','event','结算召回条目','正文','active',1.0,2.5,72,?,?)`)
+    .run(new Date(t0).toISOString(), new Date(t0).toISOString()).lastInsertRowid)
+  store.reinforceHits(stRoot, [idS], t0 + 40 * day)
+  const sAfter = store.getOne(stRoot, idS)
+  check('主动召回强化前先结算衰减', sAfter.strength > 0.55 && sAfter.strength < 0.7 && sAfter.last_decay_at === null,
+    `s=${sAfter.strength}`)
+  // 重复写入路径同样先结算
+  const dup = store.writeMemory(stRoot, { layer: 'ltm', kind: 'event', title: '结算重复条目', body: '重复写入结算正文内容', status: 'active', now: t0 })
+  stDb.prepare('UPDATE memories SET due_at = ?, last_review_at = ?, strength = 1.0 WHERE id = ?')
+    .run(new Date(t0).toISOString(), new Date(t0).toISOString(), dup.id)
+  const dup2 = store.writeMemory(stRoot, { layer: 'ltm', kind: 'event', title: '结算重复条目', body: '重复写入结算正文内容', status: 'active', now: t0 + 40 * day })
+  const dupAfter = store.getOne(stRoot, dup.id)
+  check('重复写入强化前先结算衰减', dup2.action === 'duplicate' && dupAfter.strength > 0.5 && dupAfter.strength < 0.75,
+    `action=${dup2.action} s=${dupAfter.strength}`)
+
+  // 3) 捕获游标：短增量累计、失败不推进可重试
+  const curRoot = mkdtempSync(path.join(tmpdir(), 'ml-cursor-'))
+  const base = '用户：' + '基线对话内容讨论插件架构与数据模型设计。'.repeat(15)
+  const segA = '\n用户：' + '甲段补充关于衰减锚点的细节说明文字。'.repeat(6) // ~100字
+  const segB = '\n助手：' + '乙段结论关于游标推进时机的最终决定。'.repeat(8) // ~150字
+  const k1 = await captureTurn({ root: curRoot, llm: null, route: null, turnText: base, sessionId: 'cur', captureMinChars: 200, distillEnabled: false })
+  const k2 = await captureTurn({ root: curRoot, llm: null, route: null, turnText: base + segA, sessionId: 'cur', captureMinChars: 200, distillEnabled: false })
+  const k3 = await captureTurn({ root: curRoot, llm: null, route: null, turnText: base + segA + segB, sessionId: 'cur', captureMinChars: 200, distillEnabled: false })
+  const curRows = getDb(curRoot).prepare("SELECT body FROM memories WHERE source LIKE 'auto%' ORDER BY id").all()
+  check('短增量累计达门槛后一并捕获', k1.written === 1 && k2.written === 0 && k3.written === 1 && curRows.length === 2
+    && curRows[1].body.includes('甲段补充') && curRows[1].body.includes('乙段结论'),
+    JSON.stringify({ k1, k2, k3, rows: curRows.length }))
+  const failRoot = mkdtempSync(path.join(tmpdir(), 'ml-cursor-fail-'))
+  const fbase = '用户：' + '失败重试基线对话内容足够长可以捕获落库。'.repeat(15)
+  await captureTurn({ root: failRoot, llm: null, route: null, turnText: fbase, sessionId: 'f', captureMinChars: 200, distillEnabled: false })
+  const fmore = fbase + '\n助手：' + '失败后重试应捕获的增量结论内容文字。'.repeat(15)
+  getDb(failRoot).exec('ALTER TABLE memories RENAME TO memories_bak')
+  let threw = false
+  try { await captureTurn({ root: failRoot, llm: null, route: null, turnText: fmore, sessionId: 'f', captureMinChars: 200, distillEnabled: false }) } catch { threw = true }
+  getDb(failRoot).exec('ALTER TABLE memories_bak RENAME TO memories')
+  const retry = await captureTurn({ root: failRoot, llm: null, route: null, turnText: fmore, sessionId: 'f', captureMinChars: 200, distillEnabled: false })
+  check('捕获失败游标不推进可重试', threw && retry.written === 1, JSON.stringify({ threw, retry }))
+
+  // 4) 分页 pager：三页连续加载 offset 推进、筛选切换归零；回调不依赖列表长度
+  const pager = createPager()
+  const offsets = [pager.requestOffset(false)]; pager.advance(60)
+  offsets.push(pager.requestOffset(true)); pager.advance(60)
+  offsets.push(pager.requestOffset(true)); pager.advance(17)
+  const afterThree = pager.offset
+  const reset = pager.requestOffset(false)
+  check('分页三页连续加载 offset 推进', eq(offsets, [0, 60, 120]) && afterThree === 137, JSON.stringify(offsets))
+  check('筛选切换分页归零', reset === 0 && pager.offset === 0)
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  check('分页回调不依赖列表长度（effect 不重置）',
+    clientSrc.includes('createPager') && !clientSrc.includes('[filter, items.length]')
+    && !clientSrc.includes('[reviewItems.length]') && !clientSrc.includes('[recycleItems.length]'))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

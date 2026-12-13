@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
 import { NebulaGraph } from './graph3d.jsx'
 import { groupByKind } from './group.js'
+import { createPager } from './pager.js'
 
 const PLUGIN_ID = 'memory-lattice'
 const API = '/memory-lattice/api'
@@ -466,34 +467,41 @@ export function App({ t }) {
     say(r.ok ? '已处理' : '失败：' + (r.error || '未知错误'))
     loadQueue(); loadOverview(); loadPatrol(); loadWorking()
   }
+  // 分页 offset 走 ref 里的 pager，不进回调依赖：加载更多不触发 effect 重置第一页
+  const listPager = useRef(createPager())
+  const reviewPager = useRef(createPager())
+  const recyclePager = useRef(createPager())
   const loadList = useCallback((append = false) => {
     const p = new URLSearchParams(Object.entries(filter).filter(([, v]) => v))
-    if (append) p.set('offset', String(items.length))
+    p.set('offset', String(listPager.current.requestOffset(append)))
     api('/list?' + p).then((d) => {
       if (!d.ok) return
+      listPager.current.advance(d.items.length)
       setItemsTotal(d.total ?? d.items.length)
       setItems((prev) => append ? [...prev, ...d.items] : d.items)
     })
-  }, [filter, items.length])
+  }, [filter])
   const loadReview = useCallback((append = false) => {
-    const offset = append ? reviewItems.length : 0
+    const offset = reviewPager.current.requestOffset(append)
     api(`/list?status=pending&offset=${offset}`).then((d) => {
       if (!d.ok) return
+      reviewPager.current.advance(d.items.length)
       setReviewTotal(d.total ?? d.items.length)
       setReviewItems((prev) => append ? [...prev, ...d.items] : d.items)
     })
-  }, [reviewItems.length])
+  }, [])
   const loadGraph = useCallback(() => api('/graph').then((d) => d.ok && setGraphData(d)), [])
   const loadPersona = useCallback(() => api('/persona').then((d) => d.ok && setPersona(d)), [])
   const loadCfg = useCallback(() => api('/config').then((d) => d.ok && setCfg(d)), [])
   const loadRecycle = useCallback((append = false) => {
-    const offset = append ? recycleItems.length : 0
+    const offset = recyclePager.current.requestOffset(append)
     api(`/list?status=deleted&limit=200&offset=${offset}`).then((d) => {
       if (!d.ok) return
+      recyclePager.current.advance((d.items || []).length)
       setRecycleTotal(d.total ?? (d.items || []).length)
       setRecycleItems((prev) => append ? [...prev, ...(d.items || [])] : (d.items || []))
     })
-  }, [recycleItems.length])
+  }, [])
 
   useEffect(() => { loadOverview() }, [loadOverview])
   useEffect(() => { if (tab === 'overview') { loadPatrol(); loadWorking() } }, [tab, loadPatrol, loadWorking])

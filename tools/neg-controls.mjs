@@ -93,9 +93,13 @@ const cases = [
   { name: '衰减锚点不推进（复利回来）', file: 'lib/store.js', from: 'run(r.write.strength, r.write.last_decay_at, mem.id)', to: 'run(r.write.strength, mem.last_decay_at, mem.id)', expect: '连续 sweep 100 轮幂等' },
   { name: '召回 quality 下限退回失败档', file: 'lib/store.js', from: 'const quality = Math.max(3, Math.min(4, 3 + (1 - Math.exp(-days / 7))))', to: 'const quality = Math.max(2, Math.min(4, 2 + 2 * (1 - Math.exp(-days / 7))))', expect: '到期主动召回成功强化不惩罚' },
   { name: '注入又走强化', file: 'index.js', from: 'recordHits(vaultDir(), hits.slice(0, 3)', to: 'reinforceHits(vaultDir(), hits.slice(0, 3)', expect: '注入只记 hits 不强化' },
-  { name: '捕获指纹去重失效', file: 'lib/capture.js', from: 'if (fingerprintSeen(root, hash)) return', to: 'if (false) return', expect: '跨会话同内容指纹去重' },
+  { name: '捕获指纹去重失效', file: 'lib/capture.js', from: 'if (fingerprintSeen(root, hash)) {', to: 'if (false) {', expect: '跨会话同内容指纹去重' },
   { name: '异源导入按 id 覆盖', file: 'lib/importer.js', from: "if (mode !== 'new' && !sameSource && own && signature(own) !== sig) conflict++\n    if (mode !== 'new' && sameSource && own) {", to: "if (mode !== 'new' && !sameSource && own && signature(own) !== sig) conflict++\n    if (mode !== 'new' && own) {", expect: '异源导入绝不覆盖本地同ID' },
   { name: '列表不返回 total（截断又静默）', file: 'lib/store.js', from: 'return { items: rows.map((r) => ({ ...r, tags: parseTags(r.tags) })), total, limit: lim, offset: off }', to: 'return { items: rows.map((r) => ({ ...r, tags: parseTags(r.tags) })), limit: lim, offset: off }', expect: '列表分页返回 total' },
+  { name: '备份字段又漏锚点/指纹', file: 'lib/backup.js', from: '  last_decay_at, content_hash`', to: '  deleted_at`', expect: '备份载荷含衰减锚点与指纹字段' },
+  { name: '强化前不结算衰减', file: 'lib/store.js', from: "  if (mem.layer === 'ltm') mem.strength = decayedStrength(mem, now)", to: '  // mutated: no settle', expect: '主动召回强化前先结算衰减' },
+  { name: '捕获游标提前推进', file: 'lib/capture.js', from: '    const prev = getConfig(getDb(root), cursorKey(sessionId)) || \'\'', to: '    const prev = getConfig(getDb(root), cursorKey(sessionId)) || \'\'; setConfig(getDb(root), cursorKey(sessionId), text.slice(0, 20000))', expect: '短增量累计达门槛后一并捕获' },
+  { name: '分页 offset 不推进（加载更多重置）', file: 'src/pager.js', from: '      if (!append) offset = 0', to: '      offset = 0', expect: '分页三页连续加载 offset 推进' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
