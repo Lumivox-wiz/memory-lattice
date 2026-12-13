@@ -429,7 +429,10 @@ export function App({ t }) {
   const [showLabels, setShowLabels] = useState(true)
   const [ov, setOv] = useState(null)
   const [items, setItems] = useState([])
+  const [itemsTotal, setItemsTotal] = useState(0)
   const [reviewItems, setReviewItems] = useState([])
+  const [reviewTotal, setReviewTotal] = useState(0)
+  const [recycleTotal, setRecycleTotal] = useState(0)
   const [filter, setFilter] = useState({ layer: '', status: '', kind: '', q: '' })
   const [graphData, setGraphData] = useState(null)
   const [persona, setPersona] = useState(null)
@@ -463,15 +466,34 @@ export function App({ t }) {
     say(r.ok ? '已处理' : '失败：' + (r.error || '未知错误'))
     loadQueue(); loadOverview(); loadPatrol(); loadWorking()
   }
-  const loadList = useCallback(() => {
+  const loadList = useCallback((append = false) => {
     const p = new URLSearchParams(Object.entries(filter).filter(([, v]) => v))
-    api('/list?' + p).then((d) => d.ok && setItems(d.items))
-  }, [filter])
-  const loadReview = useCallback(() => api('/list?status=pending').then((d) => d.ok && setReviewItems(d.items)), [])
+    if (append) p.set('offset', String(items.length))
+    api('/list?' + p).then((d) => {
+      if (!d.ok) return
+      setItemsTotal(d.total ?? d.items.length)
+      setItems((prev) => append ? [...prev, ...d.items] : d.items)
+    })
+  }, [filter, items.length])
+  const loadReview = useCallback((append = false) => {
+    const offset = append ? reviewItems.length : 0
+    api(`/list?status=pending&offset=${offset}`).then((d) => {
+      if (!d.ok) return
+      setReviewTotal(d.total ?? d.items.length)
+      setReviewItems((prev) => append ? [...prev, ...d.items] : d.items)
+    })
+  }, [reviewItems.length])
   const loadGraph = useCallback(() => api('/graph').then((d) => d.ok && setGraphData(d)), [])
   const loadPersona = useCallback(() => api('/persona').then((d) => d.ok && setPersona(d)), [])
   const loadCfg = useCallback(() => api('/config').then((d) => d.ok && setCfg(d)), [])
-  const loadRecycle = useCallback(() => api('/list?status=deleted&limit=200').then((d) => d.ok && setRecycleItems(d.items || [])), [])
+  const loadRecycle = useCallback((append = false) => {
+    const offset = append ? recycleItems.length : 0
+    api(`/list?status=deleted&limit=200&offset=${offset}`).then((d) => {
+      if (!d.ok) return
+      setRecycleTotal(d.total ?? (d.items || []).length)
+      setRecycleItems((prev) => append ? [...prev, ...(d.items || [])] : (d.items || []))
+    })
+  }, [recycleItems.length])
 
   useEffect(() => { loadOverview() }, [loadOverview])
   useEffect(() => { if (tab === 'overview') { loadPatrol(); loadWorking() } }, [tab, loadPatrol, loadWorking])
@@ -690,11 +712,15 @@ export function App({ t }) {
               <option value="">全部类型</option>
               {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <button onClick={loadList}>查询</button>
+            <button onClick={() => loadList()}>查询</button>
           </div>
           {items.length ? items.map((m) => (
             <MemoryCard key={m.id} m={m} selectable onAct={(a, mm) => a === 'reinforce' ? onReinforce(mm) : act(a, mm)} />
           )) : <div className="ml-empty">没有匹配的记忆</div>}
+          {itemsTotal > items.length && (
+            <div className="ml-hint">显示 {items.length} / 共 {itemsTotal} 条（已截断）
+              <button onClick={() => loadList(true)}>加载更多</button></div>
+          )}
         </div>
       )}
 
@@ -704,6 +730,10 @@ export function App({ t }) {
           {recycleItems.length ? recycleItems.map((m) => (
             <MemoryCard key={m.id} m={m} onAct={act} />
           )) : <div className="ml-empty">回收站是空的 ✓</div>}
+          {recycleTotal > recycleItems.length && (
+            <div className="ml-hint">显示 {recycleItems.length} / 共 {recycleTotal} 条（已截断）
+              <button onClick={() => loadRecycle(true)}>加载更多</button></div>
+          )}
         </div>
       )}
 
@@ -722,6 +752,10 @@ export function App({ t }) {
               </div>
             ))
             : <div className="ml-empty">审核队列是空的 ✓</div>}
+          {reviewTotal > reviewItems.length && (
+            <div className="ml-hint">显示 {reviewItems.length} / 共 {reviewTotal} 条待审（已截断，分组计数为已加载部分）
+              <button onClick={() => loadReview(true)}>加载更多</button></div>
+          )}
         </div>
       )}
 
@@ -822,7 +856,7 @@ export function App({ t }) {
       {tab === 'graph' && (
         <div className="ml-pane">
           <div className="ml-panel-head">
-            <span>记忆星云 · {graphData?.nodes?.length ?? 0} 节点</span>
+            <span>记忆星云 · {graphData?.nodes?.length ?? 0} 节点{graphData?.truncated ? `（共 ${graphData.totalNodes} 条，仅显示强度最高的 ${graphData.nodes.length} 条）` : ''}</span>
             <span className="ml-graph-tools">
               <button className={autoRotate ? 'ml-tgl-on' : ''} onClick={() => setAutoRotate(!autoRotate)}>{autoRotate ? '◉ 自转' : '○ 自转'}</button>
               <button className={showLabels ? 'ml-tgl-on' : ''} onClick={() => setShowLabels(!showLabels)}>{showLabels ? '◉ 标签' : '○ 标签'}</button>
@@ -1307,6 +1341,8 @@ function ImportPanel({ onDone }) {
           <div>共 <b>{preview.total}</b> 条 → 新建 <b>{preview.create}</b> · 跳过 <b>{preview.skip}</b> · 合并 <b>{preview.merge}</b>
             {preview.update ? <> · 更新 <b>{preview.update}</b></> : null}
             {preview.deleted ? ` · 同步删除 ${preview.deleted}` : ''}
+            {preview.conflict ? ` · 同ID冲突 ${preview.conflict}（不覆盖本地）` : ''}
+            {preview.sameSource === false && preview.total ? ' · 来源不同/未知，按新条目导入' : ''}
             {preview.personaTotal ? ` · 画像快照 ${preview.personaNew}/${preview.personaTotal} 新增` : ''}
             {preview.encrypted ? ' · 已解密' : ''}</div>
           <div className="ml-dim">

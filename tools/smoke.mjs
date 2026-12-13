@@ -43,6 +43,17 @@ async function callApi(handler, route, { method = 'GET', body = null, headers = 
   return { code, body: out, headers: respHeaders }
 }
 
+// 记录运行前已有的临时目录，结束时只清理本轮新建的（neg 连跑 60+ 次会把 /tmp 塞满）
+const tmpBefore = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('memory-lattice-') || n.startsWith('ml-')))
+process.on('exit', () => {
+  try {
+    for (const n of readdirSync(tmpdir())) {
+      if ((n.startsWith('memory-lattice-') || n.startsWith('ml-')) && !tmpBefore.has(n)) {
+        rmSync(path.join(tmpdir(), n), { recursive: true, force: true })
+      }
+    }
+  } catch {}
+})
 const ROOT = mkdtempSync(path.join(tmpdir(), 'memory-lattice-smoke-'))
 // 关键：把 DSH_HOME 指到临时目录。resolveVaultDir 现在只接受 $DSH_HOME 下的路径
 // （安全复核 P1-2），不设的话测试的 vaultDir 会被拒 → 回落到**真实记忆库**，
@@ -67,11 +78,11 @@ console.log('\n[1] ebbinghaus')
   check('q=0 时间隔减半', Math.abs(r0.interval_hours - 12) < 0.01, String(r0.interval_hours))
   check('q=0 强度下降', r0.strength < 1)
 
-  // 衰减：按类型半衰期。event 半衰期 20 天（×2 稳定系数 = 40 天），80 天未复习 → 1/4
+  // 衰减：有效半衰期 event=40 天（0.2.16 口径），80 天未复习 → 1/4
   const overdue = { kind: 'event', strength: 1, interval_hours: 24, due_at: new Date(now - 80 * 86400_000).toISOString() }
   const decayed = eb.decayedStrength(overdue, now)
   check('两个半衰期后强度 ≈ 1/4（event 池）', Math.abs(decayed - 0.25) < 0.03, String(decayed))
-  // 半衰期分池：同样 80 天，knowledge（120 天）几乎不掉
+  // 半衰期分池：同样 80 天，knowledge（有效 240 天）几乎不掉
   const kn = eb.decayedStrength({ ...overdue, kind: 'knowledge' }, now)
   check('knowledge 池衰减比 event 慢得多', kn > 0.7, String(kn))
   // 核心层不衰减：trait 放一年也不掉
@@ -104,6 +115,82 @@ console.log('\n[1] ebbinghaus')
   check('迁移：老卡强度衰减但高于沉睡线', mig.strength > eb.SLEEP_THRESHOLD && mig.strength < 1, String(mig.strength))
   check('迁移：老卡间隔拉长', mig.interval_hours > 24, String(mig.interval_hours))
   check('迁移：新卡强度 1.0', eb.migrationSchedule({ updated_at: new Date(now).toISOString() }, now).strength === 1)
+}
+
+// ============ 1b. 0.2.16 P0 时间序列（衰减锚点 / 召回语义） ============
+console.log('\n[1b] lifecycle time-series')
+{
+  const day = 86400_000, t0 = Date.UTC(2026, 0, 1)
+  // 连续 sweep 幂等：同一 now 重复 100 轮强度不变（旧算法每轮复利）
+  const root1 = mkdtempSync(path.join(tmpdir(), 'ml-p0-'))
+  const db1 = getDb(root1)
+  const ins = db1.prepare(`INSERT INTO memories (layer,kind,title,body,status,strength,ease,interval_hours,due_at,last_review_at)
+    VALUES ('ltm','event',?,?,'active',1.0,2.5,72,?,?)`)
+  const idA = Number(ins.run('P0 逾期事件甲', '正文甲', new Date(t0).toISOString(), new Date(t0).toISOString()).lastInsertRowid)
+  const sweepAt = t0 + 40 * day
+  store.sweep(root1, {}, sweepAt)
+  const s1 = store.getOne(root1, idA).strength
+  for (let i = 0; i < 100; i++) store.sweep(root1, {}, sweepAt)
+  const after100 = store.getOne(root1, idA)
+  check('连续 sweep 100 轮幂等（同一 now 强度不变）', after100.strength === s1 && Math.abs(s1 - 0.5) < 0.001, `${s1} -> ${after100.strength}`)
+  check('sweep 写回同步推进衰减锚点', after100.last_decay_at === new Date(sweepAt).toISOString(), String(after100.last_decay_at))
+  check('逾期40天不因多轮 sweep 沉睡', after100.status === 'active', after100.status)
+
+  // 频率无关：每15分钟 vs 每天 sweep，90 天终局差 <0.001
+  const runFreq = (stepMs) => {
+    const r = mkdtempSync(path.join(tmpdir(), 'ml-freq-'))
+    const d = getDb(r)
+    const id = Number(d.prepare(`INSERT INTO memories (layer,kind,title,body,status,strength,ease,interval_hours,due_at)
+      VALUES ('ltm','event','频率','正文','active',2.0,2.5,72,?)`).run(new Date(t0).toISOString()).lastInsertRowid)
+    for (let t = t0 + stepMs; t <= t0 + 90 * day; t += stepMs) store.sweep(r, {}, t)
+    const m = store.getOne(r, id)
+    return { strength: m.strength, status: m.status }
+  }
+  const f15 = runFreq(15 * 60_000), fDay = runFreq(day)
+  check('衰减频率无关（15分钟 vs 每天，90天终局差<0.001）', Math.abs(f15.strength - fDay.strength) < 0.001, `${f15.strength} vs ${fDay.strength}`)
+
+  // 锚点重置：强化后 last_decay_at 清零且不再按旧 due 衰减；唤醒同理
+  const idB = Number(ins.run('P0 锚点重置乙', '正文乙', new Date(t0).toISOString(), new Date(t0).toISOString()).lastInsertRowid)
+  store.sweep(root1, {}, t0 + 40 * day)
+  store.reinforceInPlace(root1, idB, 4, t0 + 40 * day)
+  const bAfter = store.getOne(root1, idB)
+  check('强化清衰减锚点', bAfter.last_decay_at === null, String(bAfter.last_decay_at))
+  store.sweep(root1, {}, t0 + 41 * day) // 新 due 未到
+  check('强化后未到期不衰减', store.getOne(root1, idB).strength === bAfter.strength)
+
+  // 注入 30 天只记 hits：strength/interval/due_at 全不变
+  const idC = Number(ins.run('P0 注入丙', '正文丙', new Date(t0 + day).toISOString(), new Date(t0).toISOString()).lastInsertRowid)
+  const c0 = store.getOne(root1, idC)
+  for (let d = 0; d < 30; d++) store.recordHits(root1, [idC])
+  const c1 = store.getOne(root1, idC)
+  check('注入30天只记 hits 不强化', c1.hits === c0.hits + 30 && c1.strength === c0.strength && c1.interval_hours === c0.interval_hours && c1.due_at === c0.due_at,
+    `hits ${c0.hits}->${c1.hits} s ${c0.strength}->${c1.strength}`)
+
+  // 主动召回：未到期只记 hits；到期后成功强化且强度不降；短间隔不再惩罚
+  const idD = Number(db1.prepare(`INSERT INTO memories (layer,kind,title,body,status,strength,ease,interval_hours,due_at,last_review_at)
+    VALUES ('ltm','knowledge','P0 召回丁','正文丁','active',1.0,2.5,24,?,?)`)
+    .run(new Date(t0 + day).toISOString(), new Date(t0).toISOString()).lastInsertRowid)
+  store.reinforceHits(root1, [idD], t0 + 3600_000) // 未到期
+  const dEarly = store.getOne(root1, idD)
+  check('未到期主动召回只记 hits 不推进调度', dEarly.strength === 1 && dEarly.interval_hours === 24 && dEarly.hits === 1,
+    `s=${dEarly.strength} int=${dEarly.interval_hours} hits=${dEarly.hits}`)
+  store.reinforceHits(root1, [idD], t0 + day) // 刚到期，距上次复习1天（旧算法 q=2.27 惩罚到0.59）
+  const dDue = store.getOne(root1, idD)
+  check('到期主动召回成功强化不惩罚', dDue.strength > 1 && dDue.interval_hours === 60, `s=${dDue.strength} int=${dDue.interval_hours}`)
+
+  // 显式失败仍走失败档（q<3 只能显式触发）
+  const idE = Number(ins.run('P0 显式失败戊', '正文戊', new Date(t0 + day).toISOString(), new Date(t0).toISOString()).lastInsertRowid)
+  store.reinforceInPlace(root1, idE, 1, t0 + day)
+  const eAfter = store.getOne(root1, idE)
+  check('显式失败 q=1 强度下降间隔减半', eAfter.strength < 1 && eAfter.interval_hours === 36, `s=${eAfter.strength} int=${eAfter.interval_hours}`)
+
+  // 审核批准不追溯待审时长衰减
+  const idF = Number(db1.prepare(`INSERT INTO memories (layer,kind,title,body,status,strength,ease,interval_hours,due_at)
+    VALUES ('ltm','event','P0 待审己','正文己','pending',1.0,2.5,72,?)`).run(new Date(t0).toISOString()).lastInsertRowid)
+  // transition 用真实 now，无法注入时间；直接验锚点字段被写为批准时刻附近
+  store.audit.approve(root1, idF)
+  const fAfter = store.getOne(root1, idF)
+  check('审核批准锚点写批准时刻', !!fAfter.last_decay_at && Math.abs(Date.parse(fAfter.last_decay_at) - Date.now()) < 60_000, String(fAfter.last_decay_at))
 }
 
 // ============ 2. 存储 / 审核状态机 ============
@@ -473,12 +560,14 @@ console.log('\n[11] second review regressions')
   const fresh = mk('QRV 刚聊过')
   const stale = mk('QRV 很久没聊')
   db11.prepare("UPDATE memories SET last_review_at = ? WHERE id = ?").run(new Date(Date.now() - 0 * 86400_000).toISOString(), fresh)
-  db11.prepare("UPDATE memories SET last_review_at = ? WHERE id = ?").run(new Date(Date.now() - 14 * 86400_000).toISOString(), stale)
+  db11.prepare("UPDATE memories SET last_review_at = ?, due_at = ? WHERE id = ?")
+    .run(new Date(Date.now() - 14 * 86400_000).toISOString(), new Date(Date.now() - 86400_000).toISOString(), stale)
   store.reinforceHits(ROOT, [fresh, stale])
   const sFresh = store.getOne(ROOT, fresh).strength
   const sStale = store.getOne(ROOT, stale).strength
-  check('刚回想过的强化最少', sFresh < sStale, `fresh=${sFresh} stale=${sStale}`)
-  check('quality 不越界（0 天 ≈2 分档）', sFresh - 1.0 < 0.25, String(sFresh - 1.0))
+  // 0.2.16 语义：未到期只记 hits 不强化；到期命中成功强化，强度绝不下降
+  check('未到期召回不强化（刚聊过强度不变）', sFresh === 1.0, `fresh=${sFresh}`)
+  check('到期召回强化且不惩罚', sStale > 1.0 && sFresh < sStale, `fresh=${sFresh} stale=${sStale}`)
 
   // ② raw 降级路径也要保尾（结论在对话末尾）
   const longTail = '开头的话'.repeat(1200) + '关键结论：把 MAX_INTERVAL_H 调成一年' + '收尾'.repeat(20)
@@ -1031,7 +1120,7 @@ console.log('\n[16] vector recall + import/migration + retention meta')
   vectors.clearIndexCache()
   const cold = vectors.semanticScores(vRoot, '证书校验失败')
   check('冷缓存首查不阻塞（立即返回 null，重建转后台）', cold === null, JSON.stringify(cold && Object.fromEntries(cold)))
-  await new Promise((r) => setTimeout(r, 120))
+  await vectors.whenIndexReady(vRoot)
   check('后台重建完成后语义通道自动恢复', vectors.semanticScores(vRoot, '证书校验失败') !== null)
   check('预热接口可同步建（激活/诊断用）', vectors.warmIndex(vRoot)?.dim === 128)
 }
@@ -1176,7 +1265,10 @@ console.log('\n[17] encrypted backup + incremental restore + per-kind count cap'
     return ['.env', '.pem', '.key', '.db', '.sqlite', '.wal', '.shm', 'preview-*.png'].every((p) => gi.includes(p))
   })())
   const lock = JSON.parse(read('package-lock.json'))
-  const noResolved = Object.entries(lock.packages || {}).filter(([k, v]) => k && !v.resolved && !v.link).map(([k]) => k)
+  // 豁免规则：link 本地链接与 peer 占位条目（peer:true 且无 version，npm 不为其生成 resolved）
+  // 本来就没有下载地址；其余每条必须有 resolved，否则 npm ci 不可复现。
+  const noResolved = Object.entries(lock.packages || {})
+    .filter(([k, v]) => k && !v.resolved && !v.link && !(v.peer === true && !v.version)).map(([k]) => k)
   check('lockfile 每条都有 resolved（npm ci 可复现）', noResolved.length === 0, noResolved.slice(0, 5).join(','))
   // 权限清单必须与真实行为一致：不索取凭据 / 不声明外部服务 / 不声明没用到的子进程能力
   const perm = pkg.dsh?.permissions || {}
@@ -1439,6 +1531,81 @@ check('星云：强度越高光晕越强', starHalo(4) > starHalo(0.1))
     withUnknown.map(([k]) => k).join('>'))
   const gsrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
   check('审核面板确实按类别分组渲染', /groupByKind\(reviewItems\)/.test(gsrc))
+}
+
+// ============ 17. 0.2.16 P1/P2（捕获去重 / 导入来源 / 分页 / 备份补全） ============
+console.log('\n[17] v0.2.16 data integrity')
+{
+  // 捕获三层去重：同轮重复只落一条；快照增量只取后缀；近重复抑制
+  const capRoot = mkdtempSync(path.join(tmpdir(), 'ml-cap-'))
+  const turn1 = '用户：' + '讨论记忆插件的衰减算法与审核队列设计细节问题。'.repeat(12) + '\n助手：' + '结论是增量锚点加来源校验，先修生命周期再修导入。'.repeat(12)
+  const c1 = await captureTurn({ root: capRoot, llm: null, route: null, turnText: turn1, sessionId: 's1', captureMinChars: 50, distillEnabled: false })
+  const c2 = await captureTurn({ root: capRoot, llm: null, route: null, turnText: turn1, sessionId: 's1', captureMinChars: 50, distillEnabled: false })
+  check('同轮重复捕获只落一条（游标/指纹去重）', c1.written === 1 && c2.written === 0 && c2.skippedDuplicate === 1,
+    JSON.stringify({ c1, c2 }))
+  const turn2 = turn1 + '\n用户：' + '另外补充导入异源冲突的处理方式与面板分页提示。'.repeat(12)
+  const c3 = await captureTurn({ root: capRoot, llm: null, route: null, turnText: turn2, sessionId: 's1', captureMinChars: 50, distillEnabled: false })
+  const capRows = getDb(capRoot).prepare("SELECT body FROM memories WHERE source LIKE 'auto%'").all()
+  check('快照增量只捕获后缀', c3.written === 1 && capRows.length === 2 && !capRows[1].body.includes('衰减算法'),
+    JSON.stringify({ c3, rows: capRows.length }))
+  // 软删后近重复层不再拦（只看未删），只剩指纹层能拦住同内容重捕获
+  getDb(capRoot).prepare("UPDATE memories SET status='deleted', deleted_at=datetime('now') WHERE source LIKE 'auto%'").run()
+  const c4 = await captureTurn({ root: capRoot, llm: null, route: null, turnText: turn1, sessionId: 'other-session', captureMinChars: 50, distillEnabled: false })
+  check('跨会话同内容指纹去重', c4.written === 0 && c4.skippedDuplicate === 1, JSON.stringify(c4))
+
+  // 导入来源校验：异源同 id 绝不覆盖、删除清单不生效；同源可更新
+  const impRoot = mkdtempSync(path.join(tmpdir(), 'ml-imp-'))
+  const local = store.writeMemory(impRoot, { layer: 'ltm', kind: 'knowledge', title: '本地条目', body: '本地正文不可覆盖', status: 'active' })
+  const foreign = {
+    format: 'memory-lattice-export/v3', libraryId: 'someone-elses-library',
+    memories: [{ id: local.id, title: '外来条目', body: '外来正文试图覆盖', layer: 'ltm', kind: 'knowledge', status: 'active',
+      updated_at: new Date(Date.now() + 86400_000).toISOString() }],
+    deletions: [{ id: local.id, deleted_at: new Date().toISOString() }],
+  }
+  const fp = importer.previewImport(impRoot, JSON.stringify(foreign), { mode: 'skip' })
+  check('异源预览标冲突且不计更新/删除', fp.sameSource === false && fp.conflict === 1 && fp.update === 0 && fp.deleted === 0, JSON.stringify(fp))
+  const fa = importer.applyImport(impRoot, JSON.stringify(foreign), { mode: 'skip' })
+  const localAfter = store.getOne(impRoot, local.id)
+  check('异源导入绝不覆盖本地同ID', fa.ok && localAfter.body === '本地正文不可覆盖' && localAfter.status === 'active' && fa.created === 1,
+    JSON.stringify({ fa, body: localAfter.body, status: localAfter.status }))
+  // 旧格式无 libraryId = 未知来源，同样不覆盖
+  const legacy = { format: 'memory-lattice-export/v2', memories: [{ id: local.id, title: '旧备份条目', body: '旧备份正文', updated_at: new Date(Date.now() + 2 * 86400_000).toISOString() }] }
+  const la = importer.applyImport(impRoot, JSON.stringify(legacy), { mode: 'skip' })
+  check('未知来源旧备份不覆盖本地', la.ok && store.getOne(impRoot, local.id).body === '本地正文不可覆盖', JSON.stringify(la))
+  // 时间 epoch 比较：空格格式与 ISO 同一时刻相等，不因格式判胜负
+  check('时间解析双格式等值', importer.parseEpoch('2026-01-01 08:00:00') === importer.parseEpoch('2026-01-01T08:00:00.000Z'))
+  check('时间解析无法解析为最旧', importer.parseEpoch('not-a-date') === 0)
+
+  // 分页 total
+  const page = store.listPage(impRoot, { status: 'active', limit: 1, offset: 0 })
+  check('列表分页返回 total 可提示截断', page.total >= 3 && page.items.length === 1 && page.limit === 1, JSON.stringify({ total: page.total }))
+  const g = store.graph(impRoot)
+  check('云图返回 totalNodes/truncated', typeof g.totalNodes === 'number' && typeof g.truncated === 'boolean')
+
+  // 备份补全：libraryId/working/exclusions/config白名单/evidence往返
+  const bkRoot = mkdtempSync(path.join(tmpdir(), 'ml-bk16-'))
+  const bkMem = store.writeMemory(bkRoot, { layer: 'ltm', kind: 'knowledge', title: '备份补全条目', body: '正文', status: 'active' })
+  const bkDb = getDb(bkRoot)
+  bkDb.prepare("INSERT INTO working (text, kind, suggested, expires_at) VALUES ('待办甲','todo',0,datetime('now','+3 days'))").run()
+  bkDb.prepare('INSERT INTO persona_exclusions (memory_id) VALUES (?)').run(bkMem.id)
+  bkDb.prepare("INSERT INTO persona_snapshots (content, summary, trigger, memory_count, evidence_ids) VALUES ('画像','摘要','manual',1,?)")
+    .run(JSON.stringify([bkMem.id]))
+  const { payload } = backup.buildPayload(bkRoot)
+  check('备份载荷带 libraryId 与 working/exclusions', !!payload.libraryId && payload.working.length === 1 && payload.personaExclusions.length === 1,
+    JSON.stringify({ lib: !!payload.libraryId, w: payload.working?.length, e: payload.personaExclusions?.length }))
+  check('备份 config 只含白名单', Object.keys(payload.config || {}).every((k) => backup.CONFIG_EXPORT_WHITELIST.includes(k)),
+    JSON.stringify(payload.config))
+  const bkDst = mkdtempSync(path.join(tmpdir(), 'ml-bk16-dst-'))
+  const bkImp = importer.applyImport(bkDst, JSON.stringify(payload), { mode: 'skip' })
+  const snap = getDb(bkDst).prepare('SELECT evidence_ids FROM persona_snapshots').get()
+  check('evidence_ids 往返保留', bkImp.ok && JSON.parse(snap.evidence_ids).includes(bkMem.id), JSON.stringify({ bkImp, snap }))
+  check('working 随备份恢复', bkImp.working === 1 && getDb(bkDst).prepare('SELECT COUNT(*) n FROM working').get().n === 1)
+  check('空库恢复收养来源身份（后续增量同源）', bkImp.sameSource === true)
+
+  // 去重回执文案（index.js 接线检查）
+  const idxSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  check('去重回执如实说明未重复写入', idxSrc.includes("r.action === 'duplicate'") && idxSrc.includes('未重复写入'))
+  check('注入只记 hits 不强化（接线）', idxSrc.includes('recordHits(vaultDir()') && !idxSrc.includes('reinforceHits(vaultDir()'))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

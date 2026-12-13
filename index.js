@@ -25,7 +25,7 @@ const versionRef = (() => { try { return JSON.parse(readFileSync(path.join(PACKA
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { getDb, setConfig, getConfig } from './lib/db.js'
-import { search, writeMemory, reinforceHits, sweep, list, overview, about } from './lib/store.js'
+import { search, writeMemory, reinforceHits, recordHits, sweep, list, overview, about } from './lib/store.js'
 import { eventsToText, captureTurn } from './lib/capture.js'
 import { routeCandidates } from './lib/llm.js'
 import { currentPersona, compactPersona, synthesizePersona } from './lib/persona.js'
@@ -302,14 +302,15 @@ export function apply(ctx, config) {
     }
     try {
       const r = await captureTurn({
-        root: vaultDir(), llm, route, turnText,
+        root: vaultDir(), llm, route, turnText, sessionId,
         captureMinChars: Number(cfg.captureMinChars) || 200,
         distillEnabled: cfg.distillEnabled === true,
         dedupThreshold: Number(cfg.dedupThreshold) || 0.85,
       })
       if (r.mode !== 'skipped') lastDayStamps.push(Date.now())
       log(sessionId, r.mode === 'distilled' ? 'created' : r.mode === 'raw' ? 'created-raw' : 'skip',
-        r.mode === 'skipped' ? '无值得记的内容' : `写入 ${r.written} 条${r.error ? `（降级：${r.error}）` : ''}`)
+        r.mode === 'skipped' ? (r.skippedDuplicate ? '重复捕获已跳过' : '无值得记的内容')
+          : `写入 ${r.written} 条${r.skippedDuplicate ? `（跳过重复 ${r.skippedDuplicate}）` : ''}${r.error ? `（降级：${r.error}）` : ''}`)
       touchPrompt()
     } catch (e) {
       log(sessionId, 'fail', String(e?.message || e))
@@ -437,7 +438,7 @@ export function apply(ctx, config) {
     const key = hits.map((h) => h.id).join(',')
     if (key === st.lastInjectedKey) return '' // 重复抑制（按会话，不跨对话误判）
     st.lastInjectedKey = key
-    try { reinforceHits(vaultDir(), hits.slice(0, 3).map((h) => h.id)) } catch { /* 强化失败不影响注入 */ }
+    try { recordHits(vaultDir(), hits.slice(0, 3).map((h) => h.id)) } catch { /* 记 hits 失败不影响注入 */ } // 注入=曝光，只记 hits 不强化（0.2.16）
     const budget = Number(cfg.injectMaxChars) || 1600
     const lines = []
     let used = 0
@@ -596,7 +597,7 @@ export function apply(ctx, config) {
             source: 'agent', submittedBy: 'deepseek-harness',
             dedupThreshold: Number(cfg.dedupThreshold) || 0.85,
           })
-          if (r.action === 'appended') return `记忆库中已有相近记忆（相似度 ${r.dedup}），已把新内容追加进去并强化原记忆（#${r.id}）。`
+          if (r.action === 'duplicate') return `记忆库中已有相同/相近记忆（相似度 ${r.dedup}，#${r.id}），未重复写入，已强化原记忆。`
           const status = layer === 'ltm' && (cfg.auditMode !== 'none') ? '，已进审核中心待用户批准' : ''
           return `已写入${layer === 'ltm' ? '长期' : '短期'}记忆（#${r.id}）${status}。`
         } catch (e) {

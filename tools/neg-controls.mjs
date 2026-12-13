@@ -1,5 +1,6 @@
 // 负向控制：逐个破坏守卫，确认对应测试变红（改 src/lib → 跑 smoke → 还原）
-import { readFileSync, writeFileSync, copyFileSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, copyFileSync, rmSync, existsSync, readdirSync, statSync, openSync, closeSync } from 'node:fs'
+import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
@@ -25,7 +26,7 @@ const cases = [
   { name: '退役的 audit-mode 影子接口被放回', file: 'lib/api.js', from: "      return json(res, 404, { ok: false, error: 'unknown route: ' + route })", to: "      if (route === '/config/audit-mode' && method === 'POST') { const b = await readBody(req); return json(res, 200, { ok: true, echo: b }) }\n      return json(res, 404, { ok: false, error: 'unknown route: ' + route })", expect: '影子接口已移除' },
   // 第三轮（加密备份 / 增量对齐 / 条数上限）
   { name: '加密退化成明文', file: 'lib/backup.js', from: '  const cipher = createCipheriv(ALG, keyFrom(pass, salt), iv)', to: "  return JSON.stringify(payload) // mutated: 不加密\n  const cipher = createCipheriv(ALG, keyFrom(pass, salt), iv)", expect: '密文里不含明文正文' },
-  { name: '增量不同步删除', file: 'lib/importer.js', from: '  for (const d of parsed.deletions) {', to: '  for (const d of []) {', expect: '对端删除被同步' },
+  { name: '增量不同步删除', file: 'lib/importer.js', from: '  for (const d of sameSource ? parsed.deletions : []) {', to: '  for (const d of []) {', expect: '对端删除被同步' },
   { name: '条数淘汰顺序反过来（先删常用的）', file: 'lib/retention.js', from: 'ORDER BY hits ASC, strength ASC, updated_at ASC', to: 'ORDER BY hits DESC, strength ASC, updated_at ASC', expect: '优先淘汰 0 命中的最弱项' },
   { name: '增量比较退回裸字符串（时间格式不归一）', file: 'lib/backup.js', from: 'WHERE (datetime(updated_at) >= datetime(?)) OR (deleted_at IS NOT NULL AND datetime(deleted_at) >= datetime(?))', to: 'WHERE (updated_at >= ?) OR (deleted_at IS NOT NULL AND deleted_at >= ?)', expect: 'ISO 时间戳行' },
   // 交付件（开源元数据）
@@ -88,24 +89,84 @@ const cases = [
   { name: '回环兜底被去掉（dsh-app 面板又全空）', file: 'lib/api.js', from: '  if (!origin && !fetchSite && isLoopbackHost(hostHeader)) return null', to: '  if (false) return null', expect: '无来源头 + 回环 Host 放行' },
   { name: '回环兜底放宽到带来源头的请求（跨站后门）', file: 'lib/api.js', from: '  if (!origin && !fetchSite && isLoopbackHost(hostHeader)) return null', to: '  if (isLoopbackHost(hostHeader)) return null', expect: 'Sec-Fetch-Site cross-site 不走回环兜底' },
   { name: '面板连接失败又静默成空状态', file: 'src/client.jsx', from: '连接记忆库失败：{connError}。这不代表记忆为空', to: '加载中', expect: '面板连接失败显形' },
+  // 0.2.16 生命周期与数据完整性
+  { name: '衰减锚点不推进（复利回来）', file: 'lib/store.js', from: 'run(r.write.strength, r.write.last_decay_at, mem.id)', to: 'run(r.write.strength, mem.last_decay_at, mem.id)', expect: '连续 sweep 100 轮幂等' },
+  { name: '召回 quality 下限退回失败档', file: 'lib/store.js', from: 'const quality = Math.max(3, Math.min(4, 3 + (1 - Math.exp(-days / 7))))', to: 'const quality = Math.max(2, Math.min(4, 2 + 2 * (1 - Math.exp(-days / 7))))', expect: '到期主动召回成功强化不惩罚' },
+  { name: '注入又走强化', file: 'index.js', from: 'recordHits(vaultDir(), hits.slice(0, 3)', to: 'reinforceHits(vaultDir(), hits.slice(0, 3)', expect: '注入只记 hits 不强化' },
+  { name: '捕获指纹去重失效', file: 'lib/capture.js', from: 'if (fingerprintSeen(root, hash)) return', to: 'if (false) return', expect: '跨会话同内容指纹去重' },
+  { name: '异源导入按 id 覆盖', file: 'lib/importer.js', from: "if (mode !== 'new' && !sameSource && own && signature(own) !== sig) conflict++\n    if (mode !== 'new' && sameSource && own) {", to: "if (mode !== 'new' && !sameSource && own && signature(own) !== sig) conflict++\n    if (mode !== 'new' && own) {", expect: '异源导入绝不覆盖本地同ID' },
+  { name: '列表不返回 total（截断又静默）', file: 'lib/store.js', from: 'return { items: rows.map((r) => ({ ...r, tags: parseTags(r.tags) })), total, limit: lim, offset: off }', to: 'return { items: rows.map((r) => ({ ...r, tags: parseTags(r.tags) })), limit: lim, offset: off }', expect: '列表分页返回 total' },
 ]
+
+// ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
+const LOCK = path.join(ROOT, '.neg-controls.lock')
+function restoreResidue() {
+  let restored = 0
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      if (name === 'node_modules' || name === '.git') continue
+      const p = path.join(dir, name)
+      if (statSync(p).isDirectory()) walk(p)
+      else if (name.endsWith('.neg')) {
+        copyFileSync(p, p.slice(0, -4))
+        rmSync(p, { force: true })
+        restored++
+      }
+    }
+  }
+  walk(ROOT)
+  if (restored) console.log(`已还原 ${restored} 处上次中断残留的变异文件`)
+  return restored
+}
+restoreResidue()
+let lockFd
+try {
+  lockFd = openSync(LOCK, 'wx')
+  writeFileSync(LOCK, String(process.pid))
+} catch {
+  // 锁里记 pid：进程已死（被 kill）则清 stale 锁继续，活着才拒绝并发
+  const pid = Number(readFileSync(LOCK, 'utf8').trim())
+  let alive = false
+  if (pid) { try { process.kill(pid, 0); alive = true } catch {} }
+  if (alive) {
+    console.error(`另一个 neg-controls 正在运行（pid ${pid}），拒绝并发`)
+    process.exit(2)
+  }
+  console.log('清除上次中断留下的 stale 锁')
+  rmSync(LOCK, { force: true })
+  lockFd = openSync(LOCK, 'wx')
+  writeFileSync(LOCK, String(process.pid))
+}
+process.on('exit', () => { try { closeSync(lockFd); rmSync(LOCK, { force: true }) } catch {} })
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => { restoreResidue(); process.exit(130) })
+}
 
 let bad = 0
 for (const c of cases) {
   const p = `${ROOT}/${c.file}`
   const bak = p + '.neg'
   copyFileSync(p, bak)
-  const src = readFileSync(p, 'utf8')
-  if (!src.includes(c.from)) { console.log(`  ?? 变异点没找到：${c.name}`); bad++; copyFileSync(bak, p); continue }
-  writeFileSync(p, src.replace(c.from, c.to))
   let out = ''
   try {
-    out = execFileSync('node', [`${ROOT}/tools/smoke.mjs`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  } catch (e) {
-    out = String(e.stdout || '') + String(e.stderr || '')
+    const src = readFileSync(p, 'utf8')
+    if (!src.includes(c.from)) {
+      console.log(`  ?? 变异点没找到：${c.name}`)
+      bad++
+      continue
+    }
+    writeFileSync(p, src.replace(c.from, c.to))
+    try {
+      out = execFileSync('node', [`${ROOT}/tools/smoke.mjs`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (e) {
+      out = String(e.stdout || '') + String(e.stderr || '')
+    }
+  } finally {
+    // 无论正常/异常/变异点缺失都还原源码并删备份
+    try { copyFileSync(bak, p) } catch {}
+    rmSync(bak, { force: true })
   }
-  copyFileSync(bak, p)
-  rmSync(bak, { force: true })
+  if (!out) continue
   const fails = out.split('\n').filter((l) => l.startsWith('FAIL'))
   const hit = fails.some((l) => l.includes(c.expect))
   const total = /==== (\d+) pass \/ (\d+) fail ====/.exec(out)
