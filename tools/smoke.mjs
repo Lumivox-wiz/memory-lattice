@@ -1690,6 +1690,17 @@ console.log('\n[18] review fixes')
   check('分页回调不依赖列表长度（effect 不重置）',
     clientSrc.includes('createPager') && !clientSrc.includes('[filter, items.length]')
     && !clientSrc.includes('[reviewItems.length]') && !clientSrc.includes('[recycleItems.length]'))
+
+  // 5) 审核页筛选：来源/类型/关键词可查，面板有筛选控件
+  const rfRoot = mkdtempSync(path.join(tmpdir(), 'ml-review-filter-'))
+  store.writeMemory(rfRoot, { layer: 'ltm', kind: 'knowledge', title: '筛选甲 aria2 提速', body: 'aria2 多线程', source: 'agent' })
+  store.writeMemory(rfRoot, { layer: 'ltm', kind: 'decision', title: '筛选乙 备份策略', body: '增量备份', source: 'promotion' })
+  const bySource = store.listPage(rfRoot, { status: 'pending', source: 'promotion' })
+  const byQ = store.listPage(rfRoot, { status: 'pending', q: 'aria2' })
+  const byKind = store.listPage(rfRoot, { status: 'pending', kind: 'knowledge' })
+  check('审核筛选按来源/关键词/类型', bySource.total === 1 && byQ.total === 1 && byKind.total === 1
+    && bySource.items[0].title.includes('乙') && byQ.items[0].title.includes('甲'))
+  check('审核页有筛选控件', clientSrc.includes('reviewFilter') && clientSrc.includes('搜索待审'))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

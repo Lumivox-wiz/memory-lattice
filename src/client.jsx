@@ -435,6 +435,7 @@ export function App({ t }) {
   const [reviewTotal, setReviewTotal] = useState(0)
   const [recycleTotal, setRecycleTotal] = useState(0)
   const [filter, setFilter] = useState({ layer: '', status: '', kind: '', q: '' })
+  const [reviewFilter, setReviewFilter] = useState({ layer: '', kind: '', q: '', source: '' })
   const [graphData, setGraphData] = useState(null)
   const [persona, setPersona] = useState(null)
   const [patrol, setPatrol] = useState(null)
@@ -482,14 +483,16 @@ export function App({ t }) {
     })
   }, [filter])
   const loadReview = useCallback((append = false) => {
-    const offset = reviewPager.current.requestOffset(append)
-    api(`/list?status=pending&offset=${offset}`).then((d) => {
+    const p = new URLSearchParams(Object.entries(reviewFilter).filter(([, v]) => v))
+    p.set('status', 'pending')
+    p.set('offset', String(reviewPager.current.requestOffset(append)))
+    api('/list?' + p).then((d) => {
       if (!d.ok) return
       reviewPager.current.advance(d.items.length)
       setReviewTotal(d.total ?? d.items.length)
       setReviewItems((prev) => append ? [...prev, ...d.items] : d.items)
     })
-  }, [])
+  }, [reviewFilter])
   const loadGraph = useCallback(() => api('/graph').then((d) => d.ok && setGraphData(d)), [])
   const loadPersona = useCallback(() => api('/persona').then((d) => d.ok && setPersona(d)), [])
   const loadCfg = useCallback(() => api('/config').then((d) => d.ok && setCfg(d)), [])
@@ -748,6 +751,24 @@ export function App({ t }) {
       {tab === 'review' && (
         <div className="ml-pane">
           <div className="ml-hint">长期记忆写入与晋升都要过这里：通过 → 生效参与召回；驳回 → 进已驳回（可重新提交）。</div>
+          <div className="ml-filter">
+            <input placeholder="搜索待审…" value={reviewFilter.q} onChange={(e) => setReviewFilter({ ...reviewFilter, q: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && loadReview()} />
+            <select value={reviewFilter.layer} onChange={(e) => setReviewFilter({ ...reviewFilter, layer: e.target.value })}>
+              <option value="">全部层次</option><option value="ltm">长期</option><option value="stm">短期</option>
+            </select>
+            <select value={reviewFilter.kind} onChange={(e) => setReviewFilter({ ...reviewFilter, kind: e.target.value })}>
+              <option value="">全部类型</option>
+              {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <select value={reviewFilter.source} onChange={(e) => setReviewFilter({ ...reviewFilter, source: e.target.value })}>
+              <option value="">全部来源</option><option value="agent">Agent 写入</option><option value="promotion">短期晋升</option>
+              <option value="auto">自动捕获</option><option value="auto-fallback">捕获降级</option><option value="import">导入</option>
+            </select>
+            <button onClick={() => loadReview()}>查询</button>
+            {(reviewFilter.q || reviewFilter.layer || reviewFilter.kind || reviewFilter.source) && (
+              <button onClick={() => setReviewFilter({ layer: '', kind: '', q: '', source: '' })}>清除筛选</button>
+            )}
+          </div>
           {reviewItems.length
             ? groupByKind(reviewItems).map(([kind, items]) => (
               <div className="ml-kind-group" key={kind}>
@@ -759,7 +780,7 @@ export function App({ t }) {
                 {items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} />)}
               </div>
             ))
-            : <div className="ml-empty">审核队列是空的 ✓</div>}
+            : <div className="ml-empty">{(reviewFilter.q || reviewFilter.layer || reviewFilter.kind || reviewFilter.source) ? '没有匹配筛选条件的待审记忆' : '审核队列是空的 ✓'}</div>}
           {reviewTotal > reviewItems.length && (
             <div className="ml-hint">显示 {reviewItems.length} / 共 {reviewTotal} 条待审（已截断，分组计数为已加载部分）
               <button onClick={() => loadReview(true)}>加载更多</button></div>
