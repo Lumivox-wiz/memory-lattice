@@ -84,6 +84,10 @@ const cases = [
   { name: '星云图节点丢掉状态等具体信息字段', file: 'lib/store.js', from: "    strength: Number(r.strength) || 1, tags: parseTags(r.tags), status: r.status,", to: "    strength: Number(r.strength) || 1, tags: parseTags(r.tags),", expect: '星云图节点含完整标题/状态/来源等具体信息字段' },
   // 审核列表按类别分组（分组逻辑在 src/group.js）
   { name: '审核列表退化成单组（类别不分了）', file: 'src/group.js', from: "const k = m.kind || 'unknown'", to: "const k = 'all'", expect: '审核分组：同类记忆聚在同一组' },
+  // issue #1：dsh-app 应用壳代理剥掉来源头，面板握手 403 全空
+  { name: '回环兜底被去掉（dsh-app 面板又全空）', file: 'lib/api.js', from: '  if (!origin && !fetchSite && isLoopbackHost(hostHeader)) return null', to: '  if (false) return null', expect: '无来源头 + 回环 Host 放行' },
+  { name: '回环兜底放宽到带来源头的请求（跨站后门）', file: 'lib/api.js', from: '  if (!origin && !fetchSite && isLoopbackHost(hostHeader)) return null', to: '  if (isLoopbackHost(hostHeader)) return null', expect: 'Sec-Fetch-Site cross-site 不走回环兜底' },
+  { name: '面板连接失败又静默成空状态', file: 'src/client.jsx', from: '连接记忆库失败：{connError}。这不代表记忆为空', to: '加载中', expect: '面板连接失败显形' },
 ]
 
 let bad = 0

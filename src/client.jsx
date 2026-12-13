@@ -75,6 +75,11 @@ const CSS = `
 .ml-empty { text-align: center; padding: 26px 10px; opacity: .55; font-size: 12px; }
 .ml-hint { font-size: 11px; opacity: .6; background: var(--dsw-alias-bg-base, #f9fafb);
   border-radius: 8px; padding: 7px 10px; }
+.ml-conn-error { font-size: 12px; color: #dc2626; background: rgba(220,38,38,.08);
+  border: 1px solid rgba(220,38,38,.35); border-radius: 8px; padding: 10px 12px;
+  display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.ml-conn-error button { flex: none; border: 1px solid rgba(220,38,38,.45); background: transparent;
+  color: inherit; border-radius: 7px; padding: 4px 10px; font-size: 11px; cursor: pointer; }
 .ml-dim { opacity: .5; font-size: 11px; margin-left: auto; }
 .ml-md { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
   border-radius: 10px; padding: 12px 16px; line-height: 1.65; font-size: 12.5px; }
@@ -247,8 +252,15 @@ async function api(path, opts = {}) {
     headers: { 'Content-Type': 'application/json', ...(t ? { 'X-ML-Token': t } : {}) },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   })
-  let res = await send(token)
-  if (res.status === 401) res = await send(await ensureSession(true))
+  // 网络层失败（服务没起来 / 代理不通）也归一成 { ok:false } —— 不能让异常
+  // 冒泡成未捕获 rejection，调用方只看 d.ok 时界面会静默渲染成「空」。
+  let res
+  try {
+    res = await send(token)
+    if (res.status === 401) res = await send(await ensureSession(true))
+  } catch (e) {
+    return { ok: false, error: '无法连接本地服务（' + (e && e.message ? e.message : '网络错误') + '）' }
+  }
   let data = null
   try { data = await res.json() } catch { data = { ok: false, error: 'HTTP ' + res.status } }
   if (!res.ok && data && !data.error) data.error = 'HTTP ' + res.status
@@ -428,6 +440,7 @@ export function App({ t }) {
   const [working, setWorking] = useState([])
   const [selectedNode, setSelectedNode] = useState(null)
   const [cfg, setCfg] = useState(null)
+  const [connError, setConnError] = useState('')
   const [toast, setToast] = useState('')
   const toastTimer = useRef(null)
 
@@ -437,7 +450,10 @@ export function App({ t }) {
     toastTimer.current = setTimeout(() => setToast(''), 3000)
   }, [])
 
-  const loadOverview = useCallback(() => api('/overview').then((d) => d.ok && setOv(d)), [])
+  // 概览是面板的探活请求：失败必须显形（connError 横幅），不能静默成空白/空队列
+  const loadOverview = useCallback(() => api('/overview').then((d) => {
+    if (d.ok) { setOv(d); setConnError('') } else setConnError(d.error || '未知错误')
+  }), [])
   const loadPatrol = useCallback(() => api('/patrol').then((d) => d.ok && setPatrol(d)), [])
   const loadWorking = useCallback(() => api('/working').then((d) => d.ok && setWorking(d.items || [])), [])
   const loadQueue = useCallback(() => api('/patrol/queue').then((d) => d.ok && setQueue(d)), [])
@@ -511,6 +527,13 @@ export function App({ t }) {
           <button key={id} className={'ml-tab' + (tab === id ? ' ml-on' : '')} onClick={() => setTab(id)}>{label}</button>
         ))}
       </div>
+
+      {!!connError && (
+        <div className="ml-conn-error">
+          <span>连接记忆库失败：{connError}。这不代表记忆为空 —— 数据还在，只是面板没连上本地服务；请重启 DSH 后重试。</span>
+          <button onClick={loadOverview}>重试</button>
+        </div>
+      )}
 
       {tab === 'overview' && ov && (
         <div className="ml-pane">

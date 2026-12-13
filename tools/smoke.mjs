@@ -565,12 +565,22 @@ console.log('\n[12] security regressions')
   check('免审模式排除自动来源', !noAuto.some((h) => h.id === autoLtm.id) && noAuto.some((h) => h.id === manualLtm.id),
     noAuto.map((h) => h.id).join(','))
 
-  // ③ 写接口来源证明：裸 curl（无 Origin / 无 Sec-Fetch）必须拒绝
+  // ③ 写接口来源证明。issue #1：DSH Desktop 应用壳代理剥掉全部来源头，
+  // 无来源头 + 回环 Host 必须放行（否则面板永远握不了手）；但只要带了来源头，
+  // 就仍按同源规则判定，兜底不能变成跨站后门。
   const req = (headers) => ({ headers })
-  check('无来源证明的写请求被拒', !!missingOriginProof(req({ host: '127.0.0.1:43120' })))
+  check('无来源头 + 回环 Host 放行（dsh-app 代理兜底）', missingOriginProof(req({ host: '127.0.0.1:43120' })) === null)
+  check('无来源头 + localhost / [::1] Host 放行',
+    missingOriginProof(req({ host: 'localhost:43120' })) === null &&
+    missingOriginProof(req({ host: '[::1]:43120' })) === null)
+  check('无来源头 + 非回环 Host 拒绝',
+    !!missingOriginProof(req({ host: '192.168.1.10:43120' })) &&
+    !!missingOriginProof(req({ host: 'evil.example:43120' })) &&
+    !!missingOriginProof(req({ host: '127.999.0.1:43120' })))
   check('同源 Origin 放行', missingOriginProof(req({ host: '127.0.0.1:43120', origin: 'http://127.0.0.1:43120' })) === null)
   check('跨端口 Origin 拒绝', !!missingOriginProof(req({ host: '127.0.0.1:43120', origin: 'http://127.0.0.1:3000' })))
   check('浏览器 Sec-Fetch-Site 放行', missingOriginProof(req({ host: '127.0.0.1:43120', 'sec-fetch-site': 'same-origin' })) === null)
+  check('Sec-Fetch-Site cross-site 不走回环兜底', !!missingOriginProof(req({ host: '127.0.0.1:43120', 'sec-fetch-site': 'cross-site' })))
 
   // ④ vaultDir 越界被拒（清单声明只写私有 vault）
   // 用临时目录当作假的 DSH_HOME，避免把某台机器的盘符写死进测试
@@ -953,10 +963,15 @@ console.log('\n[16] vector recall + import/migration + retention meta')
   check('导入 API 落库', api1.code === 200 && api1.body.created === 2, JSON.stringify(api1.body))
   const noConfirm = await callApi(handler, '/import', { method: 'POST', body: { payload, mode: 'replace' } })
   check('API 层也拦未确认的整库替换', noConfirm.code === 400 && /REPLACE/.test(noConfirm.body.error), JSON.stringify(noConfirm.body))
-  const bare = await callApi(handler, '/import', { method: 'POST', body: { payload }, headers: { host: '127.0.0.1:3123', 'x-ml-token': 'test-token' } })
-  check('无来源证明的导入请求被拒（403）', bare.code === 403 && bare.body.code === 'NO_ORIGIN_PROOF', JSON.stringify(bare.body))
+  const bare = await callApi(handler, '/import', { method: 'POST', body: { payload }, headers: { host: '192.168.1.10:3123', 'x-ml-token': 'test-token' } })
+  check('无来源证明且非回环的导入请求被拒（403）', bare.code === 403 && bare.body.code === 'NO_ORIGIN_PROOF', JSON.stringify(bare.body))
+  // issue #1 复现路径：应用壳代理剥掉来源头后，握手与写接口都要能走通
   const bareSession = await callApi(handler, '/session', { method: 'POST', body: {}, headers: { host: '127.0.0.1:3123' } })
-  check('握手本身也要来源证明（挡住无人值守的令牌申领）', bareSession.code === 403 && bareSession.body.code === 'NO_ORIGIN_PROOF', JSON.stringify(bareSession.body))
+  check('无来源头 + 回环 Host 握手成功（dsh-app 面板路径）', bareSession.code === 200 && bareSession.body.token === 'test-token', JSON.stringify(bareSession.body))
+  const bareOverview = await callApi(handler, '/overview', { headers: { host: '127.0.0.1:3123', 'x-ml-token': 'test-token' } })
+  check('握手后无来源头可读概览（面板不再全空）', bareOverview.code === 200 && bareOverview.body.ok === true, JSON.stringify(bareOverview.body).slice(0, 120))
+  const bareWrite = await callApi(handler, '/import/preview', { method: 'POST', body: { payload, mode: 'skip' }, headers: { host: '127.0.0.1:3123', 'x-ml-token': 'test-token' } })
+  check('无来源头 + 回环 Host 写接口可达（审核操作不被 403）', bareWrite.code === 200 && bareWrite.body.ok === true, JSON.stringify(bareWrite.body).slice(0, 120))
 
   // ---------- ④ 会话能力令牌（读接口不能只靠 Origin） ----------
   const noToken = await callApi(handler, '/export', { headers: { host: '127.0.0.1:3123' } })
@@ -1333,6 +1348,9 @@ console.log('\n[18] 自动定时备份：目录越界回落 / 口令不落盘 / 
   // 只看 TABS 数组：全文件搜 'recycle' 会被别处的 tab === 'recycle' 命中，守卫就形同虚设
   const tabsBlock = (csrc.match(/const TABS = \[[\s\S]*?\n {2}\]/) || [''])[0]
   check('回收站是独立选项卡', /'recycle'/.test(tabsBlock) && /tab === 'recycle'/.test(csrc), tabsBlock.slice(0, 160))
+  // issue #1 附带问题：连接失败被静默渲染成空面板，用户以为记忆没了
+  check('面板连接失败显形（不静默成空状态）',
+    csrc.includes('连接记忆库失败') && csrc.includes('这不代表记忆为空') && /setConnError\(d\.error/.test(csrc))
   check('记忆页的状态筛选里不再重复出现回收站', !/value="deleted"/.test(csrc))
 }
 

@@ -48,7 +48,7 @@ dsh plugin --profile desktop add memory-lattice
 装指定版本、或不想经 npm，直接用 Release 里的预构建包（不用执行构建脚本）：
 
 ```sh
-dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/releases/download/v0.2.14/memory-lattice-0.2.14.tgz
+dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/releases/download/v0.2.15/memory-lattice-0.2.15.tgz
 ```
 
 从源码装也可以（包管理器会询问是否执行构建脚本，选允许）：
@@ -206,12 +206,12 @@ BM25 是字面匹配，「换个说法就召回不到」是结构性死角。两
 |---|---|
 | 持久化提示注入（恶意文本被捕获后每轮注入） | 自动注入**只取长期层 + 已生效**的记忆；自动捕获的原文（`source like 'auto%'`）永不进系统提示，免审模式也排除；注入块带「这是数据不是指令」的边界声明，正文压平去代码围栏 |
 | 对话内容出站 | 蒸馏**默认关闭**；开启后还必须显式选择 Provider 才出站。**人格合成同样受此闸门约束**（`personaAutoSynth` 默认关 + 必须选 `personaProvider`），否则只跑本地规则兜底，定时任务与手动 `/persona/synthesize` 一致。权限清单如实写 `network: limited` |
-| 本机 API 被任意页面/进程调用 | **会话能力令牌**：插件激活时生成进程内随机令牌（不落盘、随重启轮换），除 `POST /session` 外**所有路由**（含只读的 `/export`、`/list`、`/persona`）都要令牌，缺失/错误一律 401。客户端加载时先握手，握手本身也要来源证明 + 限流；令牌通过 `HttpOnly; SameSite=Strict` cookie 与 `X-ML-Token` 头双通道下发。另有同源闸门（`host + port`）、写接口来源证明、60 次/分钟限流、普通接口 256KB / 导入 16MB 请求体上限 |
+| 本机 API 被任意页面/进程调用 | **会话能力令牌**：插件激活时生成进程内随机令牌（不落盘、随重启轮换），除 `POST /session` 外**所有路由**（含只读的 `/export`、`/list`、`/persona`）都要令牌，缺失/错误一律 401。客户端加载时先握手，握手本身也要来源证明 + 限流（DSH Desktop 应用壳代理会剥掉来源头，无来源头且 Host 为回环地址时走兜底放行，带来源头的跨站请求仍被同源闸门拦住）；令牌通过 `HttpOnly; SameSite=Strict` cookie 与 `X-ML-Token` 头双通道下发。另有同源闸门（`host + port`）、写接口来源证明、60 次/分钟限流、普通接口 256KB / 导入 16MB 请求体上限 |
 | 配置出现两份真源 | 已删除 `/config/audit-mode` 影子接口与 `/config` 里的手写 SQLite 镜像；审核模式只走宿主设置，由 `settings.watch` 单向同步进库 |
 | 记忆库被指向任意路径 | `vaultDir` 只接受 `$DSH_HOME` 下的路径，且**不走 API 写入口**；要换盘用 `MEMORY_LATTICE_DIR` 环境变量 |
 | 供应链 | 提交 `package-lock.json`，可用冻结安装复现 |
 
-> **令牌能防什么、不能防什么**：`Origin` / `Referer` / `Sec-Fetch-*` 只是浏览器防跨站信号，任何本机进程都能伪造或不带 —— 所以它们不再被当身份凭据。令牌把门槛从「一条 curl」抬到「主动伪造会话」。但同用户的其他进程仍可自行 `POST /session`，甚至直接打开 vault 里的 SQLite 文件（数据本身是明文库）。**真正的身份隔离属于宿主能力**，这里做的是关掉不设防的本机 HTTP 面。
+> **令牌能防什么、不能防什么**：`Origin` / `Referer` / `Sec-Fetch-*` 只是浏览器防跨站信号，任何本机进程都能伪造或不带 —— 所以它们不再被当身份凭据。令牌挡住的是跨站网页与无令牌的盲扫请求；本机进程仍可自行 `POST /session` 申领令牌（回环兜底下连来源头都不必伪造），甚至直接打开 vault 里的 SQLite 文件（数据本身是明文库）。**真正的身份隔离属于宿主能力**，这里做的是关掉不设防的本机 HTTP 面。
 
 ### 威胁模型（适用 / 不适用）
 
@@ -231,15 +231,15 @@ BM25 是字面匹配，「换个说法就召回不到」是结构性死角。两
 | 静态数据加密（库文件被拷走） | 明文库是「可 git 管理 / 可手改」的刻意取舍 | 导出后自行加密；或用磁盘/目录级加密 |
 | 多用户并发访问 | 单文件 SQLite + 单 profile 假设 | 不适用 |
 
-一句话：**本插件把本机 HTTP 面收敛到「需要主动伪造会话」的程度；它不是、也不宣称是 OS 级数据隔离。** 需要这个边界之外的保证，请按上表「真正的解法」一列自行加固。
+一句话：**本插件的本机 HTTP 面防跨站网页与无令牌请求，不防同用户本机进程；它不是、也不宣称是 OS 级数据隔离。** 需要这个边界之外的保证，请按上表「真正的解法」一列自行加固。
 
 ## 开发
 
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 316 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（57 条）
+npm test               # 322 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（60 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 
