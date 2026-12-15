@@ -1726,6 +1726,112 @@ console.log('\n[18] dsh 0.3 compatibility')
     JSON.stringify(pkg.peerDependencies))
 }
 
+// ============ 19. 0.2.18 缺陷修复回归 ============
+console.log('\n[19] defect fixes')
+{
+  // SM-2 ease 标准公式：q=3 应下降、q=4 不变
+  const base = { kind: 'knowledge', interval_hours: 24, ease: 2.5, strength: 1, review_count: 0 }
+  check('SM-2 q=3 时 ease 下降（2.36）', Math.abs(eb.reinforce(base, 3, now).ease - 2.36) < 0.01, String(eb.reinforce(base, 3, now).ease))
+  check('SM-2 q=4 时 ease 不变（2.5）', Math.abs(eb.reinforce(base, 4, now).ease - 2.5) < 0.01, String(eb.reinforce(base, 4, now).ease))
+
+  // SQLite 空格 UTC 时间不能被当本地时间解析
+  const space47h = new Date(now - 47 * 3600_000).toISOString().replace('T', ' ').slice(0, 19)
+  check('STM 47 小时（空格 UTC）仍保持', eb.stmSweepOne({ hits: 0, strength: 0.5, created_at: space47h }, 48, now) === 'keep')
+  // strength=0 不能被 ||1 复活
+  const zeroMem = { kind: 'knowledge', strength: 0, interval_hours: 24, due_at: new Date(now - 10 * 86400_000).toISOString() }
+  check('strength=0 到期判沉睡而不是复活', eb.sweepOne(zeroMem, now).transition === 'sleep', JSON.stringify(eb.sweepOne(zeroMem, now)))
+
+  // 保留期限：同一天内 18 小时前创建的条目不应被 knowledge:1 提前删除
+  const retRoot = mkdtempSync(path.join(tmpdir(), 'ml-ret-fix-'))
+  const retId = store.writeMemory(retRoot, { layer: 'ltm', kind: 'knowledge', title: '保留边界', body: '边界内容', status: 'active' }).id
+  getDb(retRoot).prepare('UPDATE memories SET created_at = ? WHERE id = ?')
+    .run(new Date(now - 18 * 3600_000).toISOString().replace('T', ' ').slice(0, 19), retId)
+  const retRes = retention.applyRetention(retRoot, 'knowledge:1', now)
+  check('保留期限不提前删除同一天内的条目', retRes.deleted === 0 && store.getOne(retRoot, retId).status === 'active', JSON.stringify(retRes))
+
+  // 同一毫秒内两次自动备份不能互相覆盖
+  const bkRoot = mkdtempSync(path.join(tmpdir(), 'ml-bk-fix-'))
+  store.writeMemory(bkRoot, { layer: 'ltm', kind: 'knowledge', title: '备份条目', body: '备份正文', status: 'active' })
+  const tSame = Date.UTC(2026, 5, 1, 12, 0, 0, 123)
+  const b1 = backup.runAutoBackup(bkRoot, { keep: 5, now: tSame })
+  const b2 = backup.runAutoBackup(bkRoot, { keep: 5, now: tSame })
+  check('同刻两次自动备份文件名不同且都在', b1.ok && b2.ok && b1.file !== b2.file
+    && path.basename(b1.file).endsWith('-123.json') && existsSync(b1.file) && existsSync(b2.file),
+    JSON.stringify({ f1: b1.file, f2: b2.file }))
+
+  // DNS rebinding：非回环 Host（即使 Origin 与之同源）一律拒绝
+  const dnsRoot = mkdtempSync(path.join(tmpdir(), 'ml-dns-fix-'))
+  const dnsHandler = createApi({ vaultDir: () => dnsRoot, sessionToken: 'tok', getSettings: () => ({}), configKeys: [] })
+  const evilHeaders = { host: 'evil.example:43120', origin: 'http://evil.example:43120', 'sec-fetch-site': 'same-origin' }
+  const dnsSess = await callApi(dnsHandler, '/session', { method: 'POST', body: {}, headers: evilHeaders })
+  const dnsExp = await callApi(dnsHandler, '/export', { headers: { ...evilHeaders, 'x-ml-token': 'tok' } })
+  check('DNS rebinding：非回环 Host 握手被拒', dnsSess.code === 403 && !dnsSess.body?.token, JSON.stringify(dnsSess.body))
+  check('DNS rebinding：非回环 Host 读接口被拒', dnsExp.code === 403, String(dnsExp.code))
+
+  // 导入不能覆盖审核模式；导入后水位清零让下一次备份包含导入条目
+  const impRoot = mkdtempSync(path.join(tmpdir(), 'ml-imp-fix-'))
+  setConfig(getDb(impRoot), 'auditMode', 'all')
+  setConfig(getDb(impRoot), 'lastBackupAt', '2099-01-01 00:00:00')
+  setConfig(getDb(impRoot), 'library_id', 'lib-fix-1')
+  const impPayload = {
+    format: 'memory-lattice-export/v3', libraryId: 'lib-other',
+    memories: [{ title: '外部导入条目', body: '外部正文内容', kind: 'knowledge', layer: 'ltm', status: 'active', updated_at: '2020-01-01T00:00:00.000Z' }],
+    config: { auditMode: 'none' },
+  }
+  const impRes = importer.applyImport(impRoot, JSON.stringify(impPayload), { mode: 'skip' })
+  const auditRow = getDb(impRoot).prepare("SELECT value FROM config WHERE key = 'auditMode'").get()
+  check('导入文件不能改写 auditMode', impRes.ok && auditRow?.value === 'all', JSON.stringify(auditRow))
+  check('导入后新 LTM 仍待审（审核未被绕过）',
+    store.writeMemory(impRoot, { layer: 'ltm', kind: 'knowledge', title: '新增长期', body: '新增长期正文' }).id > 0
+    && store.listPage(impRoot, { status: 'pending' }).items.some((x) => x.title === '新增长期'))
+  check('导入后水位被清零（下次备份为全量）', backup.readWatermark(impRoot) === '', JSON.stringify(backup.readWatermark(impRoot)))
+
+  // mode=new 不执行删除清单
+  const newRoot = mkdtempSync(path.join(tmpdir(), 'ml-new-fix-'))
+  const newMem = store.writeMemory(newRoot, { layer: 'ltm', kind: 'knowledge', title: '对照条目', body: '对照正文', status: 'active' })
+  const libId = backup.buildPayload(newRoot).payload.libraryId
+  const delPayload = { format: 'memory-lattice-export/v3', libraryId: libId, memories: [], deletions: [{ id: newMem.id, deleted_at: new Date(now).toISOString() }] }
+  const newRes = importer.applyImport(newRoot, JSON.stringify(delPayload), { mode: 'new' })
+  check('mode=new 不动既有记录', newRes.ok && store.getOne(newRoot, newMem.id).status === 'active', JSON.stringify(newRes))
+
+  // 同步删除写 deleted_from_status：pending 删除后恢复仍为 pending
+  const sdRoot = mkdtempSync(path.join(tmpdir(), 'ml-sd-fix-'))
+  const sdId = Number(getDb(sdRoot).prepare("INSERT INTO memories (layer,kind,title,body,status,strength,interval_hours,due_at,created_at,updated_at) VALUES ('ltm','knowledge','同步删待审','正文','pending',1,24,?,datetime('now'),datetime('now'))").run(new Date(now + 86400_000).toISOString()).lastInsertRowid)
+  const sdLib = backup.buildPayload(sdRoot).payload.libraryId
+  importer.applyImport(sdRoot, JSON.stringify({ format: 'memory-lattice-export/v3', libraryId: sdLib, memories: [], deletions: [{ id: sdId, deleted_at: new Date(now).toISOString() }] }), { mode: 'skip' })
+  const restored = store.audit.restore(sdRoot, sdId, '')
+  check('同步删的 pending 恢复后仍为 pending', restored.ok && store.getOne(sdRoot, sdId).status === 'pending', JSON.stringify(store.getOne(sdRoot, sdId)?.status))
+
+  // 批准待审记忆重排 due_at；编辑沉睡记忆回到 pending
+  const apRoot = mkdtempSync(path.join(tmpdir(), 'ml-ap-fix-'))
+  const apId = Number(getDb(apRoot).prepare("INSERT INTO memories (layer,kind,title,body,status,strength,interval_hours,due_at,created_at,updated_at) VALUES ('ltm','decision','待审很久','正文','pending',1,8,?,datetime('now','-5 days'),datetime('now'))").run(new Date(now - 5 * 86400_000).toISOString()).lastInsertRowid)
+  store.audit.approve(apRoot, apId, '')
+  const apRow = store.getOne(apRoot, apId)
+  check('批准待审后重排 due_at（不再立刻过期）', Date.parse(apRow.due_at) > Date.now(), apRow.due_at)
+  const slId = store.writeMemory(apRoot, { layer: 'ltm', kind: 'knowledge', title: '沉睡编辑', body: '原正文', status: 'active' }).id
+  store.audit.sleep(apRoot, slId)
+  const edRes = store.audit.edit(apRoot, slId, { body: '改了未审核的正文' })
+  check('编辑沉睡记忆会被退回待审', edRes.ok && store.getOne(apRoot, slId).status === 'pending', JSON.stringify(store.getOne(apRoot, slId)?.status))
+
+  // 显式 provider 不可用时不得回退到别的 provider
+  const { routeCandidates } = await import('../lib/llm.js')
+  const fakeLlm = { listProviders: () => [{ id: 'A' }, { id: 'B' }], listModels: async (id) => (id === 'A' ? [] : [{ id: 'mb' }]), stream: async function* () {} }
+  const rA = await routeCandidates(fakeLlm, { provider: 'A' })
+  const rB = await routeCandidates(fakeLlm, { provider: 'B' })
+  check('显式 provider 无模型时不回退其他 provider', eq(rA, []) && rB.length === 1 && rB[0].provider === 'B', JSON.stringify({ rA, rB }))
+
+  // listPage 的 '*' 通配不再返回空；夜巡 fading 不列核心层
+  const lpRoot = mkdtempSync(path.join(tmpdir(), 'ml-lp-fix-'))
+  const lpA = store.writeMemory(lpRoot, { layer: 'ltm', kind: 'knowledge', title: '通配甲', body: '甲', status: 'active' })
+  store.audit.delete(lpRoot, lpA.id, '')
+  check('listPage status=* 返回含回收站全部条目', store.listPage(lpRoot, { status: '*' }).total === 1, String(store.listPage(lpRoot, { status: '*' }).total))
+  const pRoot = mkdtempSync(path.join(tmpdir(), 'ml-pa-fix-'))
+  const trId = store.writeMemory(pRoot, { layer: 'ltm', kind: 'trait', title: '核心特质', body: '特质正文', status: 'active' }).id
+  getDb(pRoot).prepare('UPDATE memories SET strength = 0.35 WHERE id = ?').run(trId)
+  const { computeIssues } = await import('../lib/patrol.js')
+  check('夜巡 fading 不列核心类型', !computeIssues(pRoot, now).fading.some((r) => r.id === trId), JSON.stringify(computeIssues(pRoot, now).fading.map((r) => r.kind)))
+}
+
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
 const saidSmoke = Number((/npm test\s+#\s*(\d+)\s*项守卫/.exec(readme) || [])[1])
 check('README 声明的守卫数与实测一致', saidSmoke === pass + fail + 1, `README=${saidSmoke} 实测=${pass + fail + 1}`)

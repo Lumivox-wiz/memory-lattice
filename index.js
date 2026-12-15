@@ -30,12 +30,13 @@ import { eventsToText, captureTurn } from './lib/capture.js'
 import { routeCandidates } from './lib/llm.js'
 import { currentPersona, compactPersona, synthesizePersona } from './lib/persona.js'
 import { liveItems, workingBlock, remember, completeRelated, purgeExpired, extractWorking } from './lib/working.js'
-import { runPatrol, latestPatrol, autoResolveConflicts } from './lib/patrol.js'
+import { runPatrol, latestPatrol, autoResolveConflicts, localDay } from './lib/patrol.js'
 import { applyRetention, applyCountPolicy, enforceCapacity } from './lib/retention.js'
 import { expandQuery, mergeHits } from './lib/semantic.js'
 import { createApi, API_PREFIX } from './lib/api.js'
 import { warmIndex } from './lib/vectors.js'
 import { runAutoBackup, readLastAutoBackupAt, BACKUP_PASS_ENV } from './lib/backup.js'
+import { parseDbTime } from './lib/time.js'
 
 // webServer 实例 → { handler }。热重载会重新跑 apply，但 webServer 上的 prefix 路由
 // 不会随 fiber 卸载（同一对象、同一条路径再注册就报 duplicate）。所以路由只装一次，
@@ -265,8 +266,25 @@ export function apply(ctx, config) {
   log('system', 'boot', `忆枢 v${versionRef} 已加载 · 库 ${vaultDir()}`)
 
   // ---- 1. turn-stopping 捕获 ----
-  const pending = new Map()
+  const pendingEvents = new Map() // sessionId -> 最新一份事件快照
+  const queued = new Set()
   let captureQueue = Promise.resolve()
+  const scheduleCapture = (sessionId, events) => {
+    if (!pendingEvents.has(sessionId) && pendingEvents.size > 32) { log(sessionId, 'skip', '捕获队列已满（32），本轮丢弃'); return }
+    pendingEvents.set(sessionId, [...events])
+    if (queued.has(sessionId)) return
+    queued.add(sessionId)
+    captureQueue = captureQueue.then(async () => {
+      try {
+        // 同一会话在运行期间又来新快照：跑完当前这份后接着跑最新一份，不丢事件
+        while (pendingEvents.has(sessionId)) {
+          const ev = pendingEvents.get(sessionId)
+          pendingEvents.delete(sessionId)
+          await runCapture(sessionId, ev)
+        }
+      } finally { queued.delete(sessionId) }
+    }).catch((e) => { queued.delete(sessionId); console.error('[memory-lattice] capture queue failed:', e) })
+  }
   const lastDayStamps = []
   const underQuota = (max) => {
     const dayStart = Date.now() - 86400_000
@@ -276,7 +294,10 @@ export function apply(ctx, config) {
 
   const pickEvents = (session) => {
     for (const pick of ['ownEvents', 'snapshotEvents']) {
-      try { if (Array.isArray(session?.[pick]?.())) return session[pick]() } catch { /* 试下一个 */ }
+      try {
+        const ev = session?.[pick]?.()
+        if (Array.isArray(ev) && ev.length) return ev
+      } catch { /* 试下一个 */ }
     }
     return Array.isArray(session?.events) ? session.events : []
   }
@@ -340,13 +361,8 @@ export function apply(ctx, config) {
         }
       } catch { /* 工作记忆提取失败不影响沉淀 */ }
       // 队列上限（复核 P2）：捕获是串行的异步链，堆积说明蒸馏卡住了；超限直接丢弃本轮，
-      // 不让内存随对话无限增长。
-      if (pending.size > 32) { log(sessionId, 'skip', '捕获队列已满（32），本轮丢弃'); return }
-      const existing = pending.get(sessionId)
-      if (existing) { existing.push(...events); return }
-      const job = [...events]
-      pending.set(sessionId, job)
-      captureQueue = captureQueue.then(() => runCapture(sessionId, job)).finally(() => pending.delete(sessionId))
+      // 不让内存随对话无限增长。同一会话重复触发用最新快照替换，不拼接重复事件。
+      scheduleCapture(sessionId, events)
     } catch (e) {
       console.error('[memory-lattice] turn-stopping listener failed:', e)
     }
@@ -665,10 +681,10 @@ export function apply(ctx, config) {
   // ---- 4. 定时任务：sweep + 人格合成 + 备份 ----
   ctx.effect(() => {
     const cfg0 = cfgNow()
-    if (cfg0.enabled === false) return () => {}
     const sweepTimer = setInterval(() => {
       try {
         const cfg = cfgNow()
+        if (cfg.enabled === false) return
         const stats = sweep(vaultDir(), { stmTtlHours: Number(cfg.stmTtlHours) || 48, decayEnabled: cfg.decayEnabled !== false })
         try { purgeExpired(vaultDir()) } catch { /* 工作记忆清理失败无妨 */ }
         // 保留期限 + 容量上限（复核建议 7）：只淘汰「从没被召回」且确实老的条目
@@ -694,7 +710,7 @@ export function apply(ctx, config) {
         if (cfg.enabled === false || cfg.patrolEnabled === false) return
         const now = new Date()
         if (now.getHours() < (Number(cfg.patrolHour) || 18)) return
-        const day = now.toISOString().slice(0, 10)
+        const day = localDay(now.getTime())
         const last = latestPatrol(vaultDir())
         if (last && last.day === day) return
         const r = runPatrol(vaultDir())
@@ -742,8 +758,8 @@ export function apply(ctx, config) {
     const readBackupStamp = () => {
       try {
         const raw = getConfig(getDb(vaultDir()), 'lastAutoBackupAt')
-        const ms = raw ? Date.parse(raw) : 0
-        return Number.isFinite(ms) ? ms : 0
+        // lastAutoBackupAt 是 SQLite 空格 UTC 格式，Date.parse 会按本地时区解析（偏 8 小时）
+        return raw ? Math.max(0, parseDbTime(raw)) : 0
       } catch { return 0 }
     }
     let lastAutoBackupAt = readBackupStamp()

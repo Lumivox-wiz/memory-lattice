@@ -26,8 +26,8 @@ const cases = [
   { name: '退役的 audit-mode 影子接口被放回', file: 'lib/api.js', from: "      return json(res, 404, { ok: false, error: 'unknown route: ' + route })", to: "      if (route === '/config/audit-mode' && method === 'POST') { const b = await readBody(req); return json(res, 200, { ok: true, echo: b }) }\n      return json(res, 404, { ok: false, error: 'unknown route: ' + route })", expect: '影子接口已移除' },
   // 第三轮（加密备份 / 增量对齐 / 条数上限）
   { name: '加密退化成明文', file: 'lib/backup.js', from: '  const cipher = createCipheriv(ALG, keyFrom(pass, salt), iv)', to: "  return JSON.stringify(payload) // mutated: 不加密\n  const cipher = createCipheriv(ALG, keyFrom(pass, salt), iv)", expect: '密文里不含明文正文' },
-  { name: '增量不同步删除', file: 'lib/importer.js', from: '  for (const d of sameSource ? parsed.deletions : []) {', to: '  for (const d of []) {', expect: '对端删除被同步' },
-  { name: '条数淘汰顺序反过来（先删常用的）', file: 'lib/retention.js', from: 'ORDER BY hits ASC, strength ASC, updated_at ASC', to: 'ORDER BY hits DESC, strength ASC, updated_at ASC', expect: '优先淘汰 0 命中的最弱项' },
+  { name: '增量不同步删除', file: 'lib/importer.js', from: "  for (const d of (mode !== 'new' && sameSource) ? parsed.deletions : []) {", to: '  for (const d of []) {', expect: '对端删除被同步' },
+  { name: '条数淘汰顺序反过来（先删常用的）', file: 'lib/retention.js', from: 'ORDER BY hits ASC, strength ASC, datetime(updated_at) ASC', to: 'ORDER BY hits DESC, strength ASC, datetime(updated_at) ASC', expect: '优先淘汰 0 命中的最弱项' },
   { name: '增量比较退回裸字符串（时间格式不归一）', file: 'lib/backup.js', from: 'WHERE (datetime(updated_at) >= datetime(?)) OR (deleted_at IS NOT NULL AND datetime(deleted_at) >= datetime(?))', to: 'WHERE (updated_at >= ?) OR (deleted_at IS NOT NULL AND deleted_at >= ?)', expect: 'ISO 时间戳行' },
   // 交付件（开源元数据）
   { name: '权限清单多报凭据', file: 'package.json', from: '"credentials": [],', to: '"credentials": ["*"],', expect: '权限清单不索取凭据' },
@@ -106,6 +106,13 @@ const cases = [
   { name: 'API 路由又走宿主 auth（桌面壳代理被挡）', file: 'index.js', from: "          auth: 'anonymous',", to: "          auth: 'required',", expect: 'API 路由显式 anonymous' },
   { name: '0.3 事件角色又按 role 猜（用户误标助手）', file: 'lib/capture.js', from: "if (type === 'user/message' || (type === 'message' && data?.role === 'user')) pushMessage(data, '用户')", to: "if (type === 'user/message' || (type === 'message' && data?.role === 'user')) pushMessage(data)", expect: 'DSH 0.3 事件形状角色不误标' },
   { name: 'engines 又收窄到 <0.3.0-0（0.3 拒绝加载）', file: 'package.json', from: '"dsh": ">=0.1.5-alpha.2 <0.4.0-0"', to: '"dsh": ">=0.1.5-alpha.2 <0.3.0-0"', expect: 'engines.dsh 同时覆盖 0.2 与 0.3' },
+  // 0.2.18 缺陷修复
+  { name: 'SM-2 ease 公式符号又写反', file: 'lib/ebbinghaus.js', from: 'ease = clamp(ease + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)), 1.3, 2.8)', to: 'ease = clamp(ease + (0.1 - (5 - q) * 0.08 + (5 - q) * (5 - q) * 0.02), 1.3, 2.8)', expect: 'SM-2 q=3 时 ease 下降' },
+  { name: 'STM 过期又按本地时区解析空格 UTC', file: 'lib/ebbinghaus.js', from: 'const created = parseDbTime(mem.created_at, now)', to: "const created = Date.parse(mem.created_at || '') || now", expect: 'STM 47 小时（空格 UTC）仍保持' },
+  { name: '自动备份文件名又只到秒', file: 'lib/backup.js', from: "const ms = String(new Date(now).getMilliseconds()).padStart(3, '0')", to: "const ms = '000'", expect: '同刻两次自动备份文件名不同且都在' },
+  { name: 'DNS rebinding 回环 Host 闸门又被去掉', file: 'lib/api.js', from: "if (!isLoopbackHost(String(req.headers.host || ''))) {", to: 'if (false) {', expect: 'DNS rebinding：非回环 Host 握手被拒' },
+  { name: '导入又覆盖 auditMode', file: 'lib/importer.js', from: "if (k === 'auditMode') continue", to: 'if (false) continue', expect: '导入文件不能改写 auditMode' },
+  { name: '保留期限比较又退回裸字符串', file: 'lib/retention.js', from: "    const cutoff = dbStamp(now - rule.days * 86400_000)\n    // datetime() 归一两种时间格式（created_at 是空格 UTC，cutoff 是归一后的空格 UTC）\n    const rows = db.prepare(`SELECT id FROM memories\n                             WHERE kind = ? AND status IN ('active','sleeping') AND deleted_at IS NULL\n                               AND hits = 0 AND datetime(created_at) < datetime(?)`).all(rule.kind, cutoff)", to: "    const cutoff = new Date(now - rule.days * 86400_000).toISOString()\n    const rows = db.prepare(`SELECT id FROM memories\n                             WHERE kind = ? AND status IN ('active','sleeping') AND deleted_at IS NULL\n                               AND hits = 0 AND created_at < ?`).all(rule.kind, cutoff)", expect: '保留期限不提前删除同一天内的条目' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

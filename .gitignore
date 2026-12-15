@@ -21,6 +21,12 @@ tools/preview-bundle.js
 tools/preview-graph.html
 tools/preview-*.png
 
+# 本地工作文档与 Agent 配置（不上传）
+.hermes/
+.codex/
+AGENTS.md
+GEMINI.md
+
 # 临时目录与个人配置
 .tmp/
 .tmpcli/

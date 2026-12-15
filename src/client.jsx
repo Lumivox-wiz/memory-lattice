@@ -273,7 +273,7 @@ const KIND_COLOR = { knowledge: '#3B82F6', decision: '#10B981', mistake: '#EF444
 const STATUS_LABEL = { active: '生效', pending: '待审', sleeping: '沉睡', rejected: '已驳回', deleted: '回收站', restore: '恢复' }
 const LAYER_LABEL = { ltm: '长期', stm: '短期' }
 // 来源标注（复核建议 2：审核不该只看正文，要知道这条是怎么进来的）
-const SOURCE_LABEL = { manual: '人工手写', agent: '助手写入', auto: '自动捕获', 'auto-fallback': '自动捕获·降级', promotion: '短期晋升', migration: '旧库迁移' }
+const SOURCE_LABEL = { manual: '人工手写', agent: '助手写入', auto: '自动捕获', 'auto-fallback': '自动捕获·降级', promotion: '短期晋升', migration: '旧库迁移', import: '导入' }
 
 const fmtDate = (iso) => {
   if (!iso) return ''
@@ -472,10 +472,15 @@ export function App({ t }) {
   const listPager = useRef(createPager())
   const reviewPager = useRef(createPager())
   const recyclePager = useRef(createPager())
+  const listSeq = useRef(0)
+  const reviewSeq = useRef(0)
+  const recycleSeq = useRef(0)
   const loadList = useCallback((append = false) => {
+    const seq = ++listSeq.current
     const p = new URLSearchParams(Object.entries(filter).filter(([, v]) => v))
     p.set('offset', String(listPager.current.requestOffset(append)))
     api('/list?' + p).then((d) => {
+      if (seq !== listSeq.current) return // 过期响应（筛选已变/后发请求已到）不覆盖新结果
       if (!d.ok) return
       listPager.current.advance(d.items.length)
       setItemsTotal(d.total ?? d.items.length)
@@ -483,10 +488,12 @@ export function App({ t }) {
     })
   }, [filter])
   const loadReview = useCallback((append = false) => {
+    const seq = ++reviewSeq.current
     const p = new URLSearchParams(Object.entries(reviewFilter).filter(([, v]) => v))
     p.set('status', 'pending')
     p.set('offset', String(reviewPager.current.requestOffset(append)))
     api('/list?' + p).then((d) => {
+      if (seq !== reviewSeq.current) return
       if (!d.ok) return
       reviewPager.current.advance(d.items.length)
       setReviewTotal(d.total ?? d.items.length)
@@ -497,8 +504,10 @@ export function App({ t }) {
   const loadPersona = useCallback(() => api('/persona').then((d) => d.ok && setPersona(d)), [])
   const loadCfg = useCallback(() => api('/config').then((d) => d.ok && setCfg(d)), [])
   const loadRecycle = useCallback((append = false) => {
+    const seq = ++recycleSeq.current
     const offset = recyclePager.current.requestOffset(append)
     api(`/list?status=deleted&limit=200&offset=${offset}`).then((d) => {
+      if (seq !== recycleSeq.current) return
       if (!d.ok) return
       recyclePager.current.advance((d.items || []).length)
       setRecycleTotal(d.total ?? (d.items || []).length)
@@ -716,7 +725,7 @@ export function App({ t }) {
               <option value="">全部层次</option><option value="ltm">长期</option><option value="stm">短期</option>
             </select>
             <select value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}>
-              <option value="">生效中</option><option value="active">生效</option><option value="pending">待审</option>
+              <option value="">全部（不含回收站）</option><option value="active">生效</option><option value="pending">待审</option>
               <option value="sleeping">沉睡</option><option value="rejected">已驳回</option>
             </select>
             <select value={filter.kind} onChange={(e) => setFilter({ ...filter, kind: e.target.value })}>
