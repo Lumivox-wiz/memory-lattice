@@ -43,7 +43,11 @@ import { runAutoBackup, readLastAutoBackupAt, BACKUP_PASS_ENV } from './lib/back
 const apiRoutes = new WeakMap()
 
 export const name = 'memory-lattice'
-export const inject = ['systemPrompt', 'settings']
+// 'tools' 必须进 inject（0.2.17 / DSH 0.3 适配，issue #2）：0.3 的工具服务
+// 不再保证在插件 apply 前就绪，靠 ctx.get('tools') 可选获取会拿到 undefined
+// 并静默跳过注册 —— 表现为 systemPrompt 规则在、memory_* 工具 unknown tool。
+// 写进 inject 后宿主会等工具服务就绪再激活本插件（0.2.x 同样有该服务）。
+export const inject = ['systemPrompt', 'settings', 'tools']
 
 export const Config = z.object({
   enabled: z.boolean().default(true),
@@ -369,7 +373,10 @@ export function apply(ctx, config) {
   let lastActiveSession = 'default'
   const sidFromArgs = (args) => {
     for (const a of args) {
-      const id = a?.session?.id ?? a?.sessionId ?? a?.agent?.session?.id
+      // DSH 0.3 的 session/event 首参就是 session 对象本身（带 id 与
+      // snapshotEvents）；事件对象也有可能带 id，故要求同时具备会话特征。
+      const selfId = a && typeof a.snapshotEvents === 'function' ? a.id : undefined
+      const id = a?.session?.id ?? a?.sessionId ?? a?.agent?.session?.id ?? selfId
       if (id) return String(id)
     }
     return 'default'
@@ -492,6 +499,9 @@ export function apply(ctx, config) {
       disposeSection = ctx.systemPrompt.section({
         name: 'memory-lattice: recall',
         order: 600,
+        // DSH 0.3 起 section 文本默认做 {{变量}} 插值，未知变量直接抛错；
+        // 记忆正文是数据不是模板，必须关掉（0.2.x 忽略未知字段）。
+        interpolate: false,
         text: (ctxArg) => buildSectionText(cfg, ctxArg), // 函数式：每次组装提示词时求值（自动召回在这里发生）
       })
     }
@@ -510,7 +520,11 @@ export function apply(ctx, config) {
   // 注册包在 try/catch：工具名撞车（或热重载竞态）只报错降级，不拖死整个插件——
   // 设置页/人格/捕获照常工作，缺的只是工具（console.error 进 desktop-next.log 可查）。
   const tools = ctx.get('tools')
-  if (tools !== undefined) {
+  if (tools === undefined) {
+    // inject 已声明 'tools'，正常宿主下不会走到这里；真走到说明宿主没有
+    // 工具服务 —— 大声报错，别再静默降级成「规则在、工具不在」（issue #2）。
+    console.error('[memory-lattice] 工具服务不可用：memory_recall/memory_write/memory_about 未注册')
+  } else {
     try {
       tools.register(defineTool({
       name: 'memory_recall',
@@ -801,6 +815,12 @@ export function apply(ctx, config) {
         webServer.register({
           kind: 'prefix',
           path: API_PREFIX,
+          // DSH 0.3 起路由 auth 默认 required（宿主登录态闸门）。桌面壳
+          // dsh-app:// 代理转发时不保证带宿主凭据（issue #1 的教训），
+          // 面板会整片 401。本 API 自带会话令牌闸门（lib/api.js），
+          // 显式 anonymous 保持 0.2.x 的可达性与同一威胁模型；
+          // 0.2.x 忽略未知字段。
+          auth: 'anonymous',
           handler: (req, res) => holder.handler(req, res),
         })
         log('system', 'boot', `API 路由已注册（${API_PREFIX}）`)

@@ -48,7 +48,7 @@ dsh plugin --profile desktop add memory-lattice
 装指定版本、或不想经 npm，直接用 Release 里的预构建包（不用执行构建脚本）：
 
 ```sh
-dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/releases/download/v0.2.16/memory-lattice-0.2.16.tgz
+dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/releases/download/v0.2.17/memory-lattice-0.2.17.tgz
 ```
 
 从源码装也可以（包管理器会询问是否执行构建脚本，选允许）：
@@ -56,6 +56,10 @@ dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/r
 ```sh
 dsh plugin --profile desktop add github:Lumivox-wiz/memory-lattice
 ```
+
+> **兼容性**：DSH `>=0.1.5-alpha.2 <0.4.0-0`，同一版本同时支持 0.2.x 与 0.3.0-rc 线
+> （0.2.17 起，含工具注册、提示词插值、事件形状与 API 路由鉴权的 0.3 适配）。
+> DSH 0.3 本身要求 Node `^24.22.3 || >=26.13.1`，那是宿主的门槛；插件自身仍只需 Node >=22.13。
 
 > `desktop` 是 **profile 目录名**（DSH Desktop 客户端加载 `profiles/desktop`；`dsh web` 用 `profiles/web`，
 > 另有 `headless`）。装到别的 profile 会「命令报成功、客户端里却没有」。
@@ -242,8 +246,8 @@ BM25 是字面匹配，「换个说法就召回不到」是结构性死角。两
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 362 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（70 条）
+npm test               # 369 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（75 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 

@@ -100,6 +100,12 @@ const cases = [
   { name: '强化前不结算衰减', file: 'lib/store.js', from: "  if (mem.layer === 'ltm') mem.strength = decayedStrength(mem, now)", to: '  // mutated: no settle', expect: '主动召回强化前先结算衰减' },
   { name: '捕获游标提前推进', file: 'lib/capture.js', from: '    const prev = getConfig(getDb(root), cursorKey(sessionId)) || \'\'', to: '    const prev = getConfig(getDb(root), cursorKey(sessionId)) || \'\'; setConfig(getDb(root), cursorKey(sessionId), text.slice(0, 20000))', expect: '短增量累计达门槛后一并捕获' },
   { name: '分页 offset 不推进（加载更多重置）', file: 'src/pager.js', from: '      if (!append) offset = 0', to: '      offset = 0', expect: '分页三页连续加载 offset 推进' },
+  // DSH 0.3 适配（issue #2）
+  { name: 'inject 又丢掉 tools（0.3 工具静默未注册）', file: 'index.js', from: "export const inject = ['systemPrompt', 'settings', 'tools']", to: "export const inject = ['systemPrompt', 'settings']", expect: 'inject 含 tools' },
+  { name: 'section 插值又打开（记忆含 {{}} 炸组装）', file: 'index.js', from: '        interpolate: false,', to: '        interpolate: true,', expect: 'section 关闭 {{变量}} 插值' },
+  { name: 'API 路由又走宿主 auth（桌面壳代理被挡）', file: 'index.js', from: "          auth: 'anonymous',", to: "          auth: 'required',", expect: 'API 路由显式 anonymous' },
+  { name: '0.3 事件角色又按 role 猜（用户误标助手）', file: 'lib/capture.js', from: "if (type === 'user/message' || (type === 'message' && data?.role === 'user')) pushMessage(data, '用户')", to: "if (type === 'user/message' || (type === 'message' && data?.role === 'user')) pushMessage(data)", expect: 'DSH 0.3 事件形状角色不误标' },
+  { name: 'engines 又收窄到 <0.3.0-0（0.3 拒绝加载）', file: 'package.json', from: '"dsh": ">=0.1.5-alpha.2 <0.4.0-0"', to: '"dsh": ">=0.1.5-alpha.2 <0.3.0-0"', expect: 'engines.dsh 同时覆盖 0.2 与 0.3' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

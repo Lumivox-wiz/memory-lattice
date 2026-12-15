@@ -315,6 +315,12 @@ console.log('\n[4] capture')
   const text = eventsToText(events)
   check('事件转文本保留双方发言', text.includes('用户') && text.includes('助手') && text.includes('MAX_INTERVAL_H'))
   check('eventsToText 空输入安全', eventsToText([]) === '' && eventsToText(null) === '')
+  // DSH 0.3 事件形状：user/message 是 data.content + data.source.kind（无 role）
+  const text03 = eventsToText([
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '零三形状的用户发言' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '零三形状的助手发言' }] } } },
+  ])
+  check('DSH 0.3 事件形状角色不误标', text03.includes('用户：零三形状的用户发言') && text03.includes('助手：零三形状的助手发言'), text03)
 
   const r = await captureTurn({ root: ROOT, llm: null, route: null, turnText: text, captureMinChars: 10, distillEnabled: false })
   check('无 LLM 降级为原始捕获', r.mode === 'raw' && r.written === 1, JSON.stringify(r))
@@ -345,7 +351,8 @@ console.log('\n[5] persona')
 console.log('\n[6] host contract')
 {
   const index = await import('../index.js')
-  check('导出 name/inject/Config/apply', index.name === 'memory-lattice' && eq(index.inject, ['systemPrompt', 'settings']) && typeof index.apply === 'function' && !!index.Config?.dict)
+  check('导出 name/inject/Config/apply', index.name === 'memory-lattice' && eq(index.inject, ['systemPrompt', 'settings', 'tools']) && typeof index.apply === 'function' && !!index.Config?.dict)
+  check('inject 含 tools（DSH 0.3 工具服务不再保证 apply 前就绪）', index.inject.includes('tools'))
 
   // schema 默认值（模拟宿主解析后的 config）
   const validated = index.Config['~standard'].validate({})
@@ -378,6 +385,7 @@ console.log('\n[6] host contract')
   // section.text 现在是函数（每次组装求值，自动召回在这里发生）
   const sectionText = () => typeof sections[0].text === 'function' ? sections[0].text({}) : sections[0].text
   check('systemPrompt 注入了一个 section', sections.length === 1 && sectionText().includes('memory_recall'), sections.map((s) => s.name).join())
+  check('section 关闭 {{变量}} 插值（记忆正文不是模板）', sections[0].interpolate === false)
   check('section 文本是函数式且可重复求值', typeof sections[0].text === 'function' && typeof sectionText() === 'string')
 
   // memory_recall 空库路径
@@ -726,6 +734,7 @@ console.log('\n[13] hot-reload route registration')
   check('首次 apply 注册路由成功', !firstErr && routes.length === 1, String(firstErr?.message || ''))
   check('重载再 apply 不抛错（不重复注册）', !secondErr, String(secondErr?.message || ''))
   check('路由数量保持 1（handler 热替换）', routes.length === 1, String(routes.length))
+  check('API 路由显式 anonymous（0.3 宿主 auth 默认 required 会挡桌面壳代理）', routes[0].auth === 'anonymous', String(routes[0].auth))
 
   // 重载必须让**新 handler** 生效：两套 vault，第二次 apply 指向 b，请求应读到 b 的数据
   const vaultA = path.join(ROOT, 'hot-a')
@@ -1701,6 +1710,20 @@ console.log('\n[18] review fixes')
   check('审核筛选按来源/关键词/类型', bySource.total === 1 && byQ.total === 1 && byKind.total === 1
     && bySource.items[0].title.includes('乙') && byQ.items[0].title.includes('甲'))
   check('审核页有筛选控件', clientSrc.includes('reviewFilter') && clientSrc.includes('搜索待审'))
+}
+
+// ============ 18. DSH 0.3 适配（issue #2） ============
+console.log('\n[18] dsh 0.3 compatibility')
+{
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  // engines.dsh 是宿主兼容闸门的唯一判据（有它就忽略 peer）：必须同时盖住
+  // 0.2.x（Wang 实机 0.2.2-rc.5）与 0.3.0-rc 线，上界停在 0.4 前不无依据放宽。
+  check('engines.dsh 同时覆盖 0.2 与 0.3', pkg.engines?.dsh === '>=0.1.5-alpha.2 <0.4.0-0', pkg.engines?.dsh)
+  check('compatibility.dsh 与 engines 一致', pkg.dsh?.compatibility?.dsh === pkg.engines?.dsh, pkg.dsh?.compatibility?.dsh)
+  check('peer 范围覆盖 0.3（dsh-llm/dsh-tools）',
+    pkg.peerDependencies?.['@deepseek-ai/dsh-llm'] === '>=0.1.0-rc.2 <0.4.0-0'
+    && pkg.peerDependencies?.['@deepseek-ai/dsh-tools'] === '>=0.1.0-rc.2 <0.4.0-0',
+    JSON.stringify(pkg.peerDependencies))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
