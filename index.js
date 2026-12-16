@@ -26,7 +26,7 @@ import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { getDb, setConfig, getConfig } from './lib/db.js'
 import { search, writeMemory, reinforceHits, recordHits, sweep, list, overview, about } from './lib/store.js'
-import { eventsToText, captureTurn } from './lib/capture.js'
+import { eventsToText, captureTurn, pruneCaptureCursors } from './lib/capture.js'
 import { routeCandidates } from './lib/llm.js'
 import { currentPersona, compactPersona, synthesizePersona } from './lib/persona.js'
 import { liveItems, workingBlock, remember, completeRelated, purgeExpired, extractWorking } from './lib/working.js'
@@ -379,6 +379,11 @@ export function apply(ctx, config) {
   // 自动召回状态按会话隔离：A 对话的最新消息/去重键不能影响 B 对话。
   // 用 Map 而非单例；拿不到 sessionId 时落到 'default'（单会话场景行为不变）。
   const recallState = new Map()
+  const activeSessions = new Set()
+  const touchSession = (k) => {
+    activeSessions.delete(k); activeSessions.add(k)
+    if (activeSessions.size > 32) activeSessions.delete(activeSessions.values().next().value)
+  }
   const stateFor = (sid) => {
     const k = String(sid || 'default').slice(0, 80)
     if (!recallState.has(k)) recallState.set(k, { text: '', at: 0, lastInjectedKey: '' })
@@ -386,7 +391,14 @@ export function apply(ctx, config) {
     if (recallState.size > 64) recallState.delete(recallState.keys().next().value)
     return recallState.get(k)
   }
-  let lastActiveSession = 'default'
+  // 拿不到 sessionId 时：只有「当前活跃会话唯一」才回退到它（单会话宿主行为不变）；
+  // 有多个并发会话时落到独立的 'default' 状态，绝不把 A 对话的用户消息串给 B 对话。
+  const resolveSid = (raw) => {
+    const sid = String(raw || '').slice(0, 80)
+    if (sid && sid !== 'default') return sid
+    if (activeSessions.size === 1) return activeSessions.values().next().value
+    return 'default'
+  }
   const sidFromArgs = (args) => {
     for (const a of args) {
       // DSH 0.3 的 session/event 首参就是 session 对象本身（带 id 与
@@ -401,7 +413,7 @@ export function apply(ctx, config) {
     const t = String(text || '').replace(/\s+/g, ' ').trim()
     if (!t) return
     const k = String(sid || 'default').slice(0, 80)
-    lastActiveSession = k
+    touchSession(k)
     const st = stateFor(k)
     st.text = t.slice(0, 600); st.at = Date.now()
   }
@@ -439,7 +451,7 @@ export function apply(ctx, config) {
   }
   const autoRecallBlock = (cfg, sid) => {
     if (cfg.autoInject === false) return ''
-    const st = stateFor(sid || lastActiveSession)
+    const st = stateFor(resolveSid(sid))
     const q = st.text
     if (!hasMeaningfulQuery(q)) return ''
     if (Date.now() - st.at > 30 * 60_000) return '' // 半小时没说话不联想（避免拿旧话题打扰新话题）
@@ -485,7 +497,7 @@ export function apply(ctx, config) {
   const buildSectionText = (cfg, ctxArg) => {
     const root = vaultDir()
     // 系统提示回调可能带会话上下文（不同 DSH 版本形状不同）；宽容解析，取不到就用最近活跃会话
-    const sid = sidFromArgs([ctxArg]).replace(/^default$/, lastActiveSession)
+    const sid = resolveSid(sidFromArgs([ctxArg]))
     const blocks = [
       '你拥有一个「忆枢」记忆系统（艾宾浩斯调度的本地记忆库，位于 ' + root + '）。层次：短期记忆（STM，48h 生命期）→ 长期记忆（LTM，复习调度）；特质/偏好/目标属核心层，永不衰减。',
       '规则：',
@@ -680,27 +692,37 @@ export function apply(ctx, config) {
 
   // ---- 4. 定时任务：sweep + 人格合成 + 备份 ----
   ctx.effect(() => {
-    const cfg0 = cfgNow()
-    const sweepTimer = setInterval(() => {
+    const sweepIntervalMs = () => (Math.max(Number(cfgNow().sweepIntervalMin) || 15, 5)) * 60_000
+    let sweepTimer = null
+    let stopped = false
+    const runSweepTick = () => {
       try {
         const cfg = cfgNow()
-        if (cfg.enabled === false) return
-        const stats = sweep(vaultDir(), { stmTtlHours: Number(cfg.stmTtlHours) || 48, decayEnabled: cfg.decayEnabled !== false })
-        try { purgeExpired(vaultDir()) } catch { /* 工作记忆清理失败无妨 */ }
-        // 保留期限 + 容量上限（复核建议 7）：只淘汰「从没被召回」且确实老的条目
-        try {
-          const ret = applyRetention(vaultDir(), cfg.retentionPolicy || '', Date.now())
-          const cnt = applyCountPolicy(vaultDir(), cfg.retentionCounts || '', Date.now())
-          const cap = enforceCapacity(vaultDir(), Number(cfg.maxMemories) || 0, Date.now())
-          if (ret.deleted || cnt.deleted || cap.deleted) {
-            log('system', 'retention', `按期限淘汰 ${ret.deleted} 条 · 按类型超量淘汰 ${cnt.deleted} 条 · 超容量淘汰 ${cap.deleted} 条（上限 ${cap.cap}）`)
+        if (cfg.enabled !== false) {
+          const stats = sweep(vaultDir(), { stmTtlHours: Number(cfg.stmTtlHours) || 48, decayEnabled: cfg.decayEnabled !== false })
+          try { purgeExpired(vaultDir()) } catch { /* 工作记忆清理失败无妨 */ }
+          try { pruneCaptureCursors(vaultDir()) } catch { /* 游标清理失败无妨 */ }
+          // 保留期限 + 容量上限（复核建议 7）：只淘汰「从没被召回」且确实老的条目
+          try {
+            const ret = applyRetention(vaultDir(), cfg.retentionPolicy || '', Date.now())
+            const cnt = applyCountPolicy(vaultDir(), cfg.retentionCounts || '', Date.now())
+            const cap = enforceCapacity(vaultDir(), Number(cfg.maxMemories) || 0, Date.now())
+            if (ret.deleted || cnt.deleted || cap.deleted) {
+              log('system', 'retention', `按期限淘汰 ${ret.deleted} 条 · 按类型超量淘汰 ${cnt.deleted} 条 · 超容量淘汰 ${cap.deleted} 条（上限 ${cap.cap}）`)
+            }
+          } catch { /* 保留策略非法时不影响主循环 */ }
+          if (stats.slept || stats.promoted || stats.expired) {
+            log('system', 'sweep', `衰减 ${stats.decayed} · 沉睡 ${stats.slept} · STM 晋升 ${stats.promoted} · 淘汰 ${stats.expired}`)
           }
-        } catch { /* 保留策略非法时不影响主循环 */ }
-        if (stats.slept || stats.promoted || stats.expired) {
-          log('system', 'sweep', `衰减 ${stats.decayed} · 沉睡 ${stats.slept} · STM 晋升 ${stats.promoted} · 淘汰 ${stats.expired}`)
         }
       } catch (e) { log('system', 'fail', 'sweep 失败：' + String(e?.message || e)) }
-    }, (Math.max(Number(cfg0.sweepIntervalMin) || 15, 5)) * 60_000)
+      // 递归 setTimeout：每一轮重新读取 sweepIntervalMin，改设置后下一轮就生效
+      if (!stopped) {
+        sweepTimer = setTimeout(runSweepTick, sweepIntervalMs())
+        if (typeof sweepTimer.unref === 'function') sweepTimer.unref()
+      }
+    }
+    sweepTimer = setTimeout(runSweepTick, sweepIntervalMs())
     if (typeof sweepTimer.unref === 'function') sweepTimer.unref()
 
     // 夜巡：每天 patrolHour 之后跑一次（用报告文件的日期做幂等锁，参考 dsh-chain）
@@ -787,7 +809,7 @@ export function apply(ctx, config) {
     }, 10 * 60_000)
     if (typeof backupTimer.unref === 'function') backupTimer.unref()
 
-    return () => { clearInterval(sweepTimer); clearInterval(personaTimer); clearInterval(patrolTimer); clearInterval(backupTimer) }
+    return () => { stopped = true; clearTimeout(sweepTimer); clearInterval(personaTimer); clearInterval(patrolTimer); clearInterval(backupTimer) }
   }, 'memory-lattice: timers')
 
   // ---- 5. API 路由 ----

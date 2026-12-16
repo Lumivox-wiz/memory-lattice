@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom'
 import { NebulaGraph } from './graph3d.jsx'
 import { groupByKind } from './group.js'
 import { createPager } from './pager.js'
+import { curveScale, curveY } from './curve.js'
 
 const PLUGIN_ID = 'memory-lattice'
 const API = '/memory-lattice/api'
@@ -47,7 +48,9 @@ const CSS = `
 .ml-card[data-status=sleeping] { opacity: .6; border-left: 3px solid #6B7280; }
 .ml-card[data-status=rejected] { opacity: .5; }
 .ml-card[data-status=deleted] { opacity: .4; }
-.ml-card-head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.ml-card-head { display: flex; align-items: center; gap: 8px; cursor: pointer; width: 100%; border: none; background: transparent;
+  color: inherit; font: inherit; padding: 0; text-align: left; }
+.ml-card-head:focus-visible, .ml-snap:focus-visible { outline: 2px solid var(--dsw-alias-accent, #2563eb); outline-offset: 2px; }
 .ml-card-title { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-kind-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .ml-kind-group { display: flex; flex-direction: column; gap: 8px; }
@@ -90,7 +93,8 @@ const CSS = `
 .ml-md ul { margin: 4px 0; padding-left: 18px; }
 .ml-timeline { display: flex; flex-direction: column; gap: 6px; }
 .ml-snap { display: flex; flex-direction: column; gap: 2px; background: var(--dsw-alias-bg-layer-1, #fff);
-  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 12px; }
+  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 12px;
+  width: 100%; color: inherit; font-family: inherit; text-align: left; }
 .ml-snap:hover { border-color: var(--dsw-alias-accent, #2563eb); }
 .ml-snap span { opacity: .6; font-size: 11px; }
 .ml-snap-view { border-color: var(--dsw-alias-accent, #2563eb); }
@@ -349,8 +353,9 @@ function CurveChart({ curve }) {
   const pts = (curve || []).filter((c) => c.weeks_ago >= 0 && c.n > 0).slice(0, 5)
   if (!pts.length) return <div className="ml-empty">还没有可画的曲线 —— 长期记忆积累后再看。</div>
   const maxW = Math.max(...pts.map((p) => p.weeks_ago), 4)
+  const { maxS } = curveScale(pts)
   const x = (w) => PAD + (w / maxW) * (W - PAD * 2)
-  const y = (s) => H - PAD - s * (H - PAD * 2)
+  const y = (s) => curveY(s, maxS, H, PAD)
   const actual = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.weeks_ago).toFixed(1)},${y(p.avg_strength).toFixed(1)}`).join(' ')
   const theory = []
   for (let d = 0; d <= maxW * 7; d += 2) {
@@ -358,11 +363,14 @@ function CurveChart({ curve }) {
     theory.push(`${theory.length ? 'L' : 'M'}${x(d / 7).toFixed(1)},${y(s).toFixed(1)}`)
   }
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="ml-curve">
+    <svg viewBox={`0 0 ${W} ${H}`} className="ml-curve" role="img" aria-label="遗忘曲线：实际强度与理论保留率">
       <line x1={PAD} y1={H - PAD} x2={W - PAD} y2={H - PAD} stroke="var(--dsw-alias-border-l1, #ddd)" />
       <line x1={PAD} y1={PAD} x2={PAD} y2={H - PAD} stroke="var(--dsw-alias-border-l1, #ddd)" />
       <path d={theory.join(' ')} fill="none" strokeDasharray="4 3" stroke="var(--dsw-alias-border-l2, #aaa)" strokeWidth="1.2" />
       <path d={actual} fill="none" stroke="var(--dsw-alias-accent, #2563eb)" strokeWidth="2" />
+      <text x={PAD + 2} y={PAD - 10} fontSize="10" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">纵轴：平均强度 0–{Number(maxS.toFixed(1))}</text>
+      <text x={PAD + 5} y={H - PAD - 3} fontSize="9" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">0</text>
+      <text x={PAD + 5} y={PAD + 10} fontSize="9" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">{Number(maxS.toFixed(1))}</text>
       {pts.map((p) => (
         <g key={p.weeks_ago}>
           <circle cx={x(p.weeks_ago)} cy={y(p.avg_strength)} r="3.5" fill="var(--dsw-alias-accent, #2563eb)" />
@@ -370,7 +378,7 @@ function CurveChart({ curve }) {
           <text x={x(p.weeks_ago)} y={y(p.avg_strength) - 8} fontSize="10" textAnchor="middle" fill="var(--dsw-alias-label-primary, #333)">{p.avg_strength}</text>
         </g>
       ))}
-      <text x={PAD + 2} y={16} fontSize="10" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">虚线 = 无复习的理论遗忘曲线</text>
+      <text x={PAD + 2} y={16} fontSize="10" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">虚线 = 无复习的理论遗忘曲线（保留率 0–1，同轴按最大强度缩放）</text>
     </svg>
   )
 }
@@ -381,14 +389,14 @@ function MemoryCard({ m, onAct, selectable }) {
   const kindColor = KIND_COLOR[m.kind] || '#6B7280'
   return (
     <div className="ml-card" data-layer={m.layer} data-status={m.status}>
-      <div className="ml-card-head" onClick={() => setOpen(!open)}>
+      <button type="button" className="ml-card-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="ml-kind-dot" style={{ background: kindColor }} title={KIND_LABEL[m.kind] || m.kind} />
         <span className="ml-card-title">{m.title}</span>
         <span className="ml-card-meta">
           {m.layer === 'stm' ? <em className="ml-chip ml-chip-stm">短期</em> : <em className="ml-chip" title={'强度 ' + m.strength}>强度 {Number(m.strength).toFixed(2)}</em>}
           {m.status !== 'active' && <em className={'ml-chip ml-chip-' + m.status}>{STATUS_LABEL[m.status] || m.status}</em>}
         </span>
-      </div>
+      </button>
       {open && (
         <div className="ml-card-body">
           <pre className="ml-body">{m.body}</pre>
@@ -446,6 +454,7 @@ export function App({ t }) {
   const [selectedNode, setSelectedNode] = useState(null)
   const [cfg, setCfg] = useState(null)
   const [connError, setConnError] = useState('')
+  const [paneError, setPaneError] = useState('')
   const [toast, setToast] = useState('')
   const toastTimer = useRef(null)
 
@@ -454,14 +463,26 @@ export function App({ t }) {
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(''), 3000)
   }, [])
+  useEffect(() => () => clearTimeout(toastTimer.current), [])
+  useEffect(() => {
+    if (!graphFull) return
+    const onKey = (e) => { if (e.key === 'Escape') setGraphFull(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [graphFull])
 
   // 概览是面板的探活请求：失败必须显形（connError 横幅），不能静默成空白/空队列
+  // 各 tab 的加载失败不能再静默成空状态/空队列：记下错误并在面板显示重试条
+  const loadFail = useCallback((d) => {
+    if (!d?.ok) setPaneError(String(d?.error || '未知错误'))
+    return !!d?.ok
+  }, [])
   const loadOverview = useCallback(() => api('/overview').then((d) => {
     if (d.ok) { setOv(d); setConnError('') } else setConnError(d.error || '未知错误')
   }), [])
-  const loadPatrol = useCallback(() => api('/patrol').then((d) => d.ok && setPatrol(d)), [])
-  const loadWorking = useCallback(() => api('/working').then((d) => d.ok && setWorking(d.items || [])), [])
-  const loadQueue = useCallback(() => api('/patrol/queue').then((d) => d.ok && setQueue(d)), [])
+  const loadPatrol = useCallback(() => api('/patrol').then((d) => loadFail(d) && setPatrol(d)), [loadFail])
+  const loadWorking = useCallback(() => api('/working').then((d) => loadFail(d) && setWorking(d.items || [])), [loadFail])
+  const loadQueue = useCallback(() => api('/patrol/queue').then((d) => loadFail(d) && setQueue(d)), [loadFail])
   const patrolAct = async (action, payload) => {
     if (action === 'delete' && !window.confirm('移到回收站？删除后仍可在「回收站」里恢复。')) return
     const r = await api('/patrol/action', { method: 'POST', body: { action, ...payload } })
@@ -481,12 +502,13 @@ export function App({ t }) {
     p.set('offset', String(listPager.current.requestOffset(append)))
     api('/list?' + p).then((d) => {
       if (seq !== listSeq.current) return // 过期响应（筛选已变/后发请求已到）不覆盖新结果
-      if (!d.ok) return
+      if (!loadFail(d)) return
+      setPaneError('')
       listPager.current.advance(d.items.length)
       setItemsTotal(d.total ?? d.items.length)
       setItems((prev) => append ? [...prev, ...d.items] : d.items)
     })
-  }, [filter])
+  }, [filter, loadFail])
   const loadReview = useCallback((append = false) => {
     const seq = ++reviewSeq.current
     const p = new URLSearchParams(Object.entries(reviewFilter).filter(([, v]) => v))
@@ -494,29 +516,31 @@ export function App({ t }) {
     p.set('offset', String(reviewPager.current.requestOffset(append)))
     api('/list?' + p).then((d) => {
       if (seq !== reviewSeq.current) return
-      if (!d.ok) return
+      if (!loadFail(d)) return
+      setPaneError('')
       reviewPager.current.advance(d.items.length)
       setReviewTotal(d.total ?? d.items.length)
       setReviewItems((prev) => append ? [...prev, ...d.items] : d.items)
     })
-  }, [reviewFilter])
-  const loadGraph = useCallback(() => api('/graph').then((d) => d.ok && setGraphData(d)), [])
-  const loadPersona = useCallback(() => api('/persona').then((d) => d.ok && setPersona(d)), [])
-  const loadCfg = useCallback(() => api('/config').then((d) => d.ok && setCfg(d)), [])
+  }, [reviewFilter, loadFail])
+  const loadGraph = useCallback(() => api('/graph').then((d) => loadFail(d) && setGraphData(d)), [loadFail])
+  const loadPersona = useCallback(() => api('/persona').then((d) => loadFail(d) && setPersona(d)), [loadFail])
+  const loadCfg = useCallback(() => api('/config').then((d) => loadFail(d) && setCfg(d)), [loadFail])
   const loadRecycle = useCallback((append = false) => {
     const seq = ++recycleSeq.current
     const offset = recyclePager.current.requestOffset(append)
     api(`/list?status=deleted&limit=200&offset=${offset}`).then((d) => {
       if (seq !== recycleSeq.current) return
-      if (!d.ok) return
+      if (!loadFail(d)) return
+      setPaneError('')
       recyclePager.current.advance((d.items || []).length)
       setRecycleTotal(d.total ?? (d.items || []).length)
       setRecycleItems((prev) => append ? [...prev, ...(d.items || [])] : (d.items || []))
     })
-  }, [])
+  }, [loadFail])
 
   useEffect(() => { loadOverview() }, [loadOverview])
-  useEffect(() => { if (tab === 'overview') { loadPatrol(); loadWorking() } }, [tab, loadPatrol, loadWorking])
+  useEffect(() => { if (tab === 'overview') { loadOverview(); loadPatrol(); loadWorking() } }, [tab, loadOverview, loadPatrol, loadWorking])
   useEffect(() => { if (tab === 'list') loadList() }, [tab, loadList])
   useEffect(() => { if (tab === 'review') loadReview() }, [tab, loadReview])
   useEffect(() => { if (tab === 'graph') loadGraph() }, [tab, loadGraph])
@@ -527,12 +551,12 @@ export function App({ t }) {
   const act = async (action, m) => {
     if (action === 'reinforce') return onReinforce(m) // 审核中心里的强化按钮也走这里（踩过：错走 /audit 报「未知操作」）
     const r = await api('/audit', { method: 'POST', body: { id: m.id, action } })
-    say(r.ok ? `#${m.id} ${STATUS_LABEL[action] || action}完成` : `操作失败：${r.error}`)
+    say(r.ok ? `#${m.id} ${STATUS_LABEL[action] || action}完成` : `操作失败：${r.error || '未知错误'}`)
     loadList(); loadReview(); loadOverview(); loadRecycle()
   }
   const onReinforce = async (m) => {
     const r = await api('/reinforce', { method: 'POST', body: { id: m.id, quality: 5 } })
-    say(r.ok ? `#${m.id} 已强化` : '强化失败')
+    say(r.ok ? `#${m.id} 已强化` : `强化失败：${r.error || '未知错误'}`)
     loadList(); loadReview(); loadOverview()
   }
   const runSweep = async () => {
@@ -574,6 +598,18 @@ export function App({ t }) {
         <div className="ml-conn-error">
           <span>连接记忆库失败：{connError}。这不代表记忆为空 —— 数据还在，只是面板没连上本地服务；请重启 DSH 后重试。</span>
           <button onClick={loadOverview}>重试</button>
+        </div>
+      )}
+      {!!paneError && (
+        <div className="ml-conn-error">
+          <span>当前页加载失败：{paneError}。数据还在，可重试。</span>
+          <button onClick={() => {
+            setPaneError('')
+            if (tab === 'list') loadList(); else if (tab === 'review') loadReview()
+            else if (tab === 'graph') loadGraph(); else if (tab === 'persona') loadPersona()
+            else if (tab === 'config') loadCfg(); else if (tab === 'recycle') loadRecycle()
+            else { loadOverview(); loadPatrol(); loadWorking() }
+          }}>重试</button>
         </div>
       )}
 
@@ -705,10 +741,10 @@ export function App({ t }) {
                   <span className="ml-q-actions">
                     {w.suggested
                       ? <>
-                          <button onClick={async () => { await api('/working', { method: 'POST', body: { action: 'confirm', id: w.id } }); loadWorking() }}>保留</button>
-                          <button className="ml-danger" onClick={async () => { await api('/working', { method: 'POST', body: { action: 'drop', id: w.id } }); loadWorking() }}>忽略</button>
+                          <button onClick={async () => { const r = await api('/working', { method: 'POST', body: { action: 'confirm', id: w.id } }); say(r.ok ? '已保留' : '操作失败：' + (r.error || '未知错误')); loadWorking() }}>保留</button>
+                          <button className="ml-danger" onClick={async () => { const r = await api('/working', { method: 'POST', body: { action: 'drop', id: w.id } }); say(r.ok ? '已忽略' : '操作失败：' + (r.error || '未知错误')); loadWorking() }}>忽略</button>
                         </>
-                      : <button onClick={async () => { await api('/working', { method: 'POST', body: { action: 'complete', text: w.text } }); loadWorking() }}>完成</button>}
+                      : <button onClick={async () => { const r = await api('/working', { method: 'POST', body: { action: 'complete', text: w.text } }); say(r.ok ? '已标记完成' : '操作失败：' + (r.error || '未知错误')); loadWorking() }}>完成</button>}
                   </span>
                 </div>
               ))}
@@ -817,7 +853,7 @@ export function App({ t }) {
                   <span className="ml-q-actions">
                     <button onClick={async () => {
                       const r = await api('/persona/exclude', { method: 'POST', body: { id: e.id } })
-                      say(r.ok ? '已从画像排除' : '操作失败'); loadPersona()
+                      say(r.ok ? '已从画像排除' : '操作失败：' + (r.error || '未知错误')); loadPersona()
                     }}>否定这条</button>
                   </span>
                 </div>
@@ -832,7 +868,7 @@ export function App({ t }) {
                       <span className="ml-q-actions">
                         <button onClick={async () => {
                           const r = await api('/persona/exclude', { method: 'POST', body: { id: e.id, exclude: false } })
-                          say(r.ok ? '已恢复' : '操作失败'); loadPersona()
+                          say(r.ok ? '已恢复' : '操作失败：' + (r.error || '未知错误')); loadPersona()
                         }}>恢复</button>
                       </span>
                     </div>
@@ -846,10 +882,11 @@ export function App({ t }) {
               <div className="ml-panel-head" style={{ marginTop: 14 }}><span>成长时间线（{persona.timeline.length} 版）</span></div>
               <div className="ml-timeline">
                 {persona.timeline.map((s) => (
-                  <div key={s.id} className="ml-snap" onClick={async () => {
+                  <div key={s.id} className="ml-snap" role="button" tabIndex={0} onClick={async () => {
                     const d = await api('/persona/snapshot?id=' + s.id)
                     if (d.ok) setPersona((p) => ({ ...p, viewing: d.snapshot, viewingEvidence: d.evidence || [] }))
-                  }}>
+                    else say('打开快照失败：' + (d.error || '未知错误'))
+                  }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click() } }}>
                     <b>v{persona.timeline.length - persona.timeline.indexOf(s)} · {s.created_at.slice(0, 16).replace('T', ' ')}</b>
                     <span>{s.trigger} · 素材 {s.memory_count} 条 · {s.summary.slice(0, 40)}…</span>
                   </div>
@@ -901,8 +938,8 @@ export function App({ t }) {
               <button onClick={() => setGraphFull(true)}>放大查看</button>
             </span>
           </div>
-          <div className="ml-graph-wrap ml-graph-nebula" style={{ height: 500 }}>
-            <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} />
+          <div className="ml-graph-wrap ml-graph-nebula" style={{ height: 500 }} role="region" aria-label="记忆星云图（下方提供节点列表键盘入口）">
+            <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} paused={graphFull} />
             {selectedNode && (
               <NodeInfoCard
                 node={selectedNode}
@@ -911,12 +948,24 @@ export function App({ t }) {
               />
             )}
           </div>
+          {!!graphData?.nodes?.length && (
+            <details className="ml-panel" style={{ marginTop: 8 }}>
+              <summary>节点列表（键盘 / 无障碍入口，共 {graphData.nodes.length} 个）</summary>
+              <div className="ml-tags" style={{ marginTop: 8 }}>
+                {graphData.nodes.map((n) => (
+                  <button key={n.id} type="button" className="ml-tab" onClick={() => setSelectedNode(n)} aria-pressed={selectedNode?.id === n.id}>
+                    #{n.id} {n.label || n.title}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
           {graphFull && createPortal(
             <div className="ml-modal-mask" onClick={(e) => { if (e.target === e.currentTarget) setGraphFull(false) }}>
-              <div className="ml-modal ml-modal-graph" data-windows-titlebar>
+              <div className="ml-modal ml-modal-graph" role="dialog" aria-modal="true" aria-label="记忆星云全屏视图" data-windows-titlebar>
                 <div className="ml-modal-head">
                   <span>记忆星云</span>
-                  <button onClick={() => setGraphFull(false)}>×</button>
+                  <button autoFocus aria-label="关闭全屏星云" onClick={() => setGraphFull(false)}>×</button>
                 </div>
                 <div className="ml-graph-wrap ml-graph-full ml-graph-nebula">
                   <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} />
@@ -935,7 +984,7 @@ export function App({ t }) {
         </div>
       )}
 
-      {tab === 'config' && cfg && <ConfigForm cfg={cfg} onSave={saveCfg} onImported={() => { loadOverview(); loadList(); loadCfg() }} />}
+      {tab === 'config' && cfg && <ConfigForm cfg={cfg} onSave={saveCfg} onImported={() => { loadOverview(); loadList(); loadReview(); loadRecycle(); loadCfg() }} />}
 
       {toast && <div className="ml-toast">{toast}</div>}
     </div>
@@ -955,22 +1004,44 @@ function ConfigForm({ cfg, onSave, onImported }) {
     auditMode: s.auditMode === 'none' ? 'none' : 'all',
     captureProvider: s.captureProvider || '',
     captureModel: s.captureModel || '',
-    stmTtlHours: s.stmTtlHours ?? 48,
-    maxPerDay: s.maxPerDay ?? 80,
-    captureMinChars: s.captureMinChars ?? 200,
-    dedupThreshold: s.dedupThreshold ?? 0.85,
-    recallLimit: s.recallLimit ?? 5,
-    personaIntervalHours: s.personaIntervalHours ?? 24,
+    stmTtlHours: String(s.stmTtlHours ?? 48),
+    maxPerDay: String(s.maxPerDay ?? 80),
+    captureMinChars: String(s.captureMinChars ?? 200),
+    dedupThreshold: String(s.dedupThreshold ?? 0.85),
+    recallLimit: String(s.recallLimit ?? 5),
+    personaIntervalHours: String(s.personaIntervalHours ?? 24),
     personaAutoSynth: s.personaAutoSynth === true,
     personaProvider: s.personaProvider || '',
     personaModel: s.personaModel || '',
     retentionPolicy: s.retentionPolicy ?? 'event:90,knowledge:365',
     retentionCounts: s.retentionCounts ?? '',
-    maxMemories: s.maxMemories ?? 20000,
+    maxMemories: String(s.maxMemories ?? 20000),
     conflictAutoResolve: s.conflictAutoResolve === true,
     semanticRecall: s.semanticRecall === true,
     vectorRecall: s.vectorRecall !== false,
   })
+  const [numErr, setNumErr] = useState('')
+  // 与 index.js Config schema 对齐的范围（前端先拦，不等保存 500）
+  const NUM_RULES = {
+    stmTtlHours: [1, 720, '短期记忆生命期需在 1–720 小时之间'],
+    maxPerDay: [1, 100000, '每日写入上限需为 ≥1 的整数'],
+    captureMinChars: [0, 100000, '捕获最小字数需 ≥0'],
+    dedupThreshold: [0.05, 1, '去重阈值需在 0.05–1 之间（0 会让所有长期记忆都被判重）'],
+    recallLimit: [1, 20, '召回条数上限需在 1–20 之间'],
+    personaIntervalHours: [6, 168, '人格合成间隔需在 6–168 小时之间'],
+    maxMemories: [0, 10000000, '容量上限需 ≥0（0 = 不限）'],
+  }
+  const save = () => {
+    const patch = { ...form }
+    for (const [k, [lo, hi, msg]] of Object.entries(NUM_RULES)) {
+      const raw = String(form[k] ?? '').trim()
+      const n = Number(raw)
+      if (raw === '' || !Number.isFinite(n) || n < lo || n > hi) { setNumErr(msg); return }
+      patch[k] = n
+    }
+    setNumErr('')
+    onSave(patch)
+  }
   // Provider 列表（蒸馏出站必须让用户显式选择；拿不到 llm 服务就只剩「未选择」）
   const [providers, setProviders] = useState([])
   const [providerNote, setProviderNote] = useState('')
@@ -981,13 +1052,18 @@ function ConfigForm({ cfg, onSave, onImported }) {
   }, [])
   const models = providers.find((p) => p.id === form.captureProvider)?.models || []
   const personaModels = providers.find((p) => p.id === form.personaProvider)?.models || []
-  const num = (k, label, hint) => (
-    <label className="ml-field">
-      <span>{label}</span>
-      <input type="number" value={form[k]} onChange={(e) => setForm({ ...form, [k]: Number(e.target.value) })} />
-      {hint && <small>{hint}</small>}
-    </label>
-  )
+  const num = (k, label, hint) => {
+    const [lo, hi] = NUM_RULES[k] || [0, 1e9]
+    const step = k === 'dedupThreshold' ? '0.01' : '1'
+    return (
+      <label className="ml-field">
+        <span>{label}</span>
+        <input type="number" min={lo} max={hi} step={step} value={form[k]}
+          onChange={(e) => { setForm({ ...form, [k]: e.target.value }); setNumErr('') }} />
+        {hint && <small>{hint}</small>}
+      </label>
+    )
+  }
   const bool = (k, label, hint) => (
     <label className="ml-field ml-field-check">
       <input type="checkbox" checked={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.checked })} />
@@ -1079,13 +1155,15 @@ function ConfigForm({ cfg, onSave, onImported }) {
       <ImportPanel onDone={onImported} />
       <BackupPanel />
       <div className="ml-actions">
-        <button className="ml-primary" onClick={() => onSave(form)}>保存配置</button>
+        <button className="ml-primary" onClick={save}>保存配置</button>
         <button className="ml-danger" onClick={async () => {
           if (!window.confirm('将硬删除全部记忆、人格快照、待办与审计日志，且不可恢复。确定清空？')) return
           const r = await api('/wipe', { method: 'POST', body: { confirm: 'CLEAR' } })
           alert(r.ok ? `已清空：记忆 ${r.removed.memories} 条 · 画像快照 ${r.removed.personas} 条` : '清空失败：' + r.error)
+          if (r.ok) onImported?.()
         }}>清空记忆库</button>
       </div>
+      {numErr && <div className="ml-conn-error"><span>配置未保存：{numErr}</span></div>}
     </div>
   )
 }
@@ -1179,7 +1257,7 @@ function BackupPanel() {
   const [autoRes, setAutoRes] = useState(null)
   useEffect(() => {
     api('/backup').then((d) => {
-      if (!d.ok) return
+      if (!d.ok) { setErr('读取备份状态失败：' + (d.error || '未知错误')); return }
       if (d.watermark) setWatermark(d.watermark)
       if (d.auto) setAuto(d.auto)
     })
@@ -1208,7 +1286,11 @@ function BackupPanel() {
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 2000)
     setInfo({ ...r.stats, name })
-    setWatermark(r.stats.watermark)
+    // 下载触发后再确认水位：产出文本本身不推进，下载失败/中断不会让这段历史漏出下次增量
+    const c = await api('/backup/commit', { method: 'POST', body: { watermark: r.watermark } })
+    if (c.ok) setWatermark(r.watermark)
+    else setErr('备份已生成，但水位确认失败：' + (c.error || '未知错误'))
+    setPass('')
   }
   return (
     <div className="ml-field ml-import">
@@ -1258,10 +1340,11 @@ function BackupPanel() {
             {autoRes.removed?.length ? ` · 清理旧备份 ${autoRes.removed.length} 份` : ''}）
           </small>
         )}
-        {autoRes && !autoRes.ok && autoRes.skipped === 'passphrase-missing' && (
+        {autoRes && !autoRes.ok && (
           <small>
-            已开启加密，但环境变量 <code>MEMORY_LATTICE_BACKUP_PASSPHRASE</code> 未设置 ——
-            本次没有写任何文件，也不会退化成明文。设好环境变量后需重启 DSH 才会生效。
+            {autoRes.skipped === 'passphrase-missing'
+              ? <>已开启加密，但环境变量 <code>MEMORY_LATTICE_BACKUP_PASSPHRASE</code> 未设置 —— 本次没有写任何文件，也不会退化成明文。设好环境变量后需重启 DSH 才会生效。</>
+              : <>备份未执行：{autoRes.error || autoRes.skipped || '未知原因'}</>}
           </small>
         )}
         <small>
@@ -1345,7 +1428,7 @@ function ImportPanel({ onDone }) {
     <div className="ml-field ml-import">
       <span>导入 / 迁移</span>
       <div className="ml-import-row">
-        <input type="file" accept=".json,application/json" onChange={(e) => pick(e.target.files?.[0])} />
+        <input type="file" accept=".json,application/json" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
         {fileName && <span className="ml-dim">{fileName}</span>}
       </div>
       <div className="ml-import-row">
@@ -1411,6 +1494,12 @@ function ImportPanel({ onDone }) {
 // 必须 :has() 把容器撑成整行，否则按钮被裁成一条缝（lesson from me-footer issue #2）。
 function SidebarButton() {
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
   return (
     <>
       <button className="ml-footer-btn" title="忆枢 · 记忆库" onClick={() => setOpen(true)}>
@@ -1419,10 +1508,10 @@ function SidebarButton() {
       </button>
       {open && createPortal(
         <div className="ml-modal-mask" onClick={(e) => { if (e.target === e.currentTarget) setOpen(false) }}>
-          <div className="ml-modal" data-windows-titlebar>
+          <div className="ml-modal" role="dialog" aria-modal="true" aria-label="忆枢记忆库" data-windows-titlebar>
             <div className="ml-modal-head">
               <span>忆枢 · 记忆库</span>
-              <button onClick={() => setOpen(false)}>×</button>
+              <button autoFocus aria-label="关闭记忆库弹窗" onClick={() => setOpen(false)}>×</button>
             </div>
             <div className="ml-modal-body"><App /></div>
           </div>

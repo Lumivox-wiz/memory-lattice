@@ -3,6 +3,7 @@
 // 性能：30fps 帧率上限；页面隐藏暂停；发光用径向渐变（不用 shadowBlur 高成本路径）
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { starBrightness, starHalo, starRadiusFactor } from './starlight.js'
+import { project3 } from './nebula.js'
 
 // #rrggbb + alpha(0..1) → rgba()，用于类别云团的半透明径向渐变
 function hexA(hex, a) {
@@ -11,23 +12,14 @@ function hexA(hex, a) {
   return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, a))})`
 }
 
-const CAM_F = 900
 const KIND_LABEL = { knowledge: '知识', decision: '决策', mistake: '踩坑', preference: '偏好', goal: '目标', trait: '特质', event: '事件', fact: '事实' }
 const KIND_COLOR = { knowledge: '#4f7dff', decision: '#2dd4a7', mistake: '#ff5d6c', preference: '#b06cff', goal: '#ffb02e', trait: '#ff6bb0', event: '#8b95b0', fact: '#22c8e6' }
 
-function project3(x, y, z, view, cx, cy) {
-  const cyw = Math.cos(view.yaw), syw = Math.sin(view.yaw)
-  const cp = Math.cos(view.pitch), sp = Math.sin(view.pitch)
-  const x1 = x * cyw - z * syw
-  const z1 = x * syw + z * cyw
-  const y1 = y * cp - z1 * sp
-  const z2 = y * sp + z1 * cp
-  const s = (CAM_F / (CAM_F + z2 + 420)) * view.zoom
-  return { sx: cx + x1 * s, sy: cy + y1 * s, s, z: z2 }
-}
-
-export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, showLabels = true }) {
+export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, showLabels = true, paused = false }) {
   const canvasRef = useRef(null)
+  // 选中/开关/暂停走 ref：主 effect 只在 data 变化时重建布局，点星球或切开关不重置视角
+  const optsRef = useRef({ selectedId, autoRotate, showLabels, paused })
+  useEffect(() => { optsRef.current = { selectedId, autoRotate, showLabels, paused } }, [selectedId, autoRotate, showLabels, paused])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -59,9 +51,10 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
         neighbors.get(a).add(b)
       }
     }
-    const focusSet = selectedId
-      ? new Set([selectedId, ...(neighbors.get(selectedId) || [])])
-      : null
+    const focusSetNow = () => {
+      const sid = optsRef.current.selectedId
+      return sid ? new Set([sid, ...(neighbors.get(sid) || [])]) : null
+    }
 
     // 远景星幕
     const stars = Array.from({ length: 140 }, () => {
@@ -117,6 +110,8 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
     }
 
     const draw = () => {
+      const opts = optsRef.current
+      const focusSet = focusSetNow()
       const ctx = canvas.getContext('2d')
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       // 深空底：星云永远深色（不随宿主主题），观感对齐 dsh-chain
@@ -149,7 +144,7 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
         g.addColorStop(1, hexA(color, 0))
         ctx.fillStyle = g
         ctx.beginPath(); ctx.arc(p.sx, p.sy, R, 0, Math.PI * 2); ctx.fill()
-        if (showLabels && p.s > 0.55) {
+        if (opts.showLabels && p.s > 0.55) {
           ctx.globalAlpha = focusSet ? 0.45 : 0.85
           ctx.fillStyle = '#cdd6ff'
           ctx.font = '600 13px sans-serif'; ctx.textAlign = 'center'
@@ -158,7 +153,7 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
         }
       }
       // 投影 + 深度排序（远→近）
-      const proj = nodes.map((n) => ({ n, ...project3(n.x, n.y, n.z, view, cx, cy) }))
+      const proj = nodes.map((n) => ({ n, ...project3(n.x, n.y, n.z, view, cx, cy) })).filter((p) => p.s > 0)
       proj.sort((a, b) => b.z - a.z)
       const dim = (n) => focusSet && !focusSet.has(n.id) ? 0.12 : 1
       const edgeById = new Map(proj.map((p) => [p.n.id, p]))
@@ -197,8 +192,8 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
           ctx.beginPath(); ctx.arc(p.sx, p.sy, Math.max(1, r * 0.35), 0, Math.PI * 2); ctx.fill()
         }
         if (n.pin) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke() }
-        if (selectedId === n.id) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.sx, p.sy, r + 4, 0, Math.PI * 2); ctx.stroke() }
-        if (showLabels && p.s > 0.75 && a > 0.5) {
+        if (opts.selectedId === n.id) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.sx, p.sy, r + 4, 0, Math.PI * 2); ctx.stroke() }
+        if (opts.showLabels && p.s > 0.75 && a > 0.5) {
           ctx.fillStyle = 'rgba(226,232,255,0.9)'
           ctx.font = '10px sans-serif'; ctx.textAlign = 'center'
           ctx.fillText(n.label.slice(0, 12), p.sx, p.sy + r + 12)
@@ -209,10 +204,10 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
 
     const tick = (ts) => {
       raf = requestAnimationFrame(tick)
-      if (document.hidden || started !== true) return
+      if (document.hidden || started !== true || optsRef.current.paused) return
       if (ts - lastFrame < 33) return // 30fps 上限
       lastFrame = ts
-      if (autoRotate && !drag) view.yaw += 0.0021
+      if (optsRef.current.autoRotate && !drag) view.yaw += 0.0021
       spin += 0.02
       draw()
     }
@@ -257,6 +252,7 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
       let best = null, bestZ = 1e9
       for (const n of nodes) {
         const p = project3(n.x, n.y, n.z, view, cx, cy)
+        if (p.s <= 0) continue
         const r = starRadiusFactor(n.strength) * p.s + 4
         const d = (p.sx - mx) ** 2 + (p.sy - my) ** 2
         if (d <= r * r && p.z < bestZ) { best = n; bestZ = p.z }
@@ -281,7 +277,7 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
         const rect = canvas.getBoundingClientRect()
         const p = project3(drag.node.x, drag.node.y, drag.node.z, view, rect.width / 2, rect.height / 2)
         if (p.s <= 0) return
-        const k = 1 / p.s
+        const k = 1 / Math.max(p.s, 0.25)
         const cyw = Math.cos(view.yaw), syw = Math.sin(view.yaw)
         const cp = Math.cos(view.pitch)
         // 相机平面近似：屏幕右 → 世界 (cyw,0,-syw)；屏幕下 → 世界 y 分量为主
@@ -331,7 +327,7 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('mouseleave', onLeave)
     }
-  }, [data, selectedId, autoRotate, showLabels])
+  }, [data])
 
   if (!data?.nodes?.length) return <div className="ml-empty ml-empty-dark">记忆还太少，画不出星云 —— 聊几轮天再来。</div>
   // 内层无高度（100% 填满调用方给的 wrap）—— 踩过双层 .ml-graph-wrap 嵌套把画布卡死在 420 的坑

@@ -9,6 +9,7 @@ import { getDb, setConfig, closeAllDb } from '../lib/db.js'
 import * as eb from '../lib/ebbinghaus.js'
 import * as store from '../lib/store.js'
 import { eventsToText, captureTurn } from '../lib/capture.js'
+import * as captureMod from '../lib/capture.js'
 import { buildFallbackPersona, synthesizePersona, currentPersona, collectMaterial } from '../lib/persona.js'
 import * as vectors from '../lib/vectors.js'
 import * as importer from '../lib/importer.js'
@@ -18,6 +19,9 @@ import * as retention from '../lib/retention.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
 import { groupByKind } from '../src/group.js'
 import { createPager } from '../src/pager.js'
+import { project3 } from '../src/nebula.js'
+import { curveScale, curveY } from '../src/curve.js'
+import { spawnSync } from 'node:child_process'
 
 let pass = 0, fail = 0
 const failures = []
@@ -1230,11 +1234,14 @@ console.log('\n[17] encrypted backup + incremental restore + per-kind count cap'
     getSettings: () => ({ retentionPolicy: 'event:90', retentionCounts: 'knowledge:10' }),
     getLlm: () => null, log: () => {},
   })
+  const wmBeforeBk = backup.readWatermark(bRoot)
   const plainBk = await callApi(bHandler, '/backup', { method: 'POST', body: { full: true } })
   check('API 备份返回明文文本', plainBk.code === 200 && plainBk.body.stats.encrypted === false && plainBk.body.text.includes('接口备份甲'), JSON.stringify(plainBk.body.stats))
   const encBk = await callApi(bHandler, '/backup', { method: 'POST', body: { full: true, passphrase: 'another long pass' } })
   check('API 备份带口令则加密', encBk.code === 200 && encBk.body.stats.encrypted === true && !encBk.body.text.includes('接口备份甲'), JSON.stringify(encBk.body.stats))
   check('API 备份口令过短被拒（400）', (await callApi(bHandler, '/backup', { method: 'POST', body: { passphrase: 'x' } })).code === 400)
+  const commitBk = await callApi(bHandler, '/backup/commit', { method: 'POST', body: { watermark: encBk.body.watermark } })
+  check('备份确认接口推进水位', commitBk.code === 200 && backup.readWatermark(bRoot) !== wmBeforeBk, JSON.stringify(commitBk.body))
   const wmRes = await callApi(bHandler, '/backup')
   check('GET /backup 返回水位', wmRes.code === 200 && !!wmRes.body.watermark, JSON.stringify(wmRes.body))
   const metaB = await callApi(bHandler, '/retention')
@@ -1414,7 +1421,9 @@ console.log('\n[18] 自动定时备份：目录越界回落 / 口令不落盘 / 
       && /return/.test(idx.slice(iFail, iAdv))
   })())
   check('自动召回状态按会话隔离（Map + sid，非全局单例）',
-    /const recallState = new Map\(\)/.test(idx) && /stateFor\(sid \|\| lastActiveSession\)/.test(idx) && /st\.lastInjectedKey/.test(idx) && !/let lastInjectedKey/.test(idx))
+    /const recallState = new Map\(\)/.test(idx) && /const activeSessions = new Set\(\)/.test(idx)
+    && /stateFor\(resolveSid\(sid\)\)/.test(idx) && /activeSessions\.size === 1/.test(idx)
+    && /st\.lastInjectedKey/.test(idx) && !/let lastInjectedKey/.test(idx) && !/lastActiveSession/.test(idx))
 
   // ---------- ⑦ 交付纪律（CI / 发布链路不许悄悄退化）----------
   const wfDir = new URL('../.github/workflows/', import.meta.url)
@@ -1830,6 +1839,141 @@ console.log('\n[19] defect fixes')
   getDb(pRoot).prepare('UPDATE memories SET strength = 0.35 WHERE id = ?').run(trId)
   const { computeIssues } = await import('../lib/patrol.js')
   check('夜巡 fading 不列核心类型', !computeIssues(pRoot, now).fading.some((r) => r.id === trId), JSON.stringify(computeIssues(pRoot, now).fading.map((r) => r.kind)))
+}
+
+// ============ 20. 未修缺陷批次修复回归 ============
+console.log('\n[20] remaining defect fixes')
+{
+  // A7 星云投影：极端深度下分母有下限，不出现负/零半径
+  const extreme = project3(0, 0, -1e6, { yaw: 0, pitch: 0, zoom: 1 }, 0, 0)
+  check('星云投影极端深度仍为正半径', extreme.s > 0.5 && Number.isFinite(extreme.sx) && Number.isFinite(extreme.sy), JSON.stringify(extreme))
+  const farView = project3(10, 20, 1e6, { yaw: 0.3, pitch: 0.2, zoom: 3 }, 0, 0)
+  check('星云投影极端正向深度仍为正且有限', farView.s > 0 && Number.isFinite(farView.s) && Number.isFinite(farView.sx), JSON.stringify(farView))
+
+  // A2 遗忘曲线：强度 5 的点不出画布（按最大强度定标）
+  const cpts = [{ weeks_ago: 0, avg_strength: 5, n: 2 }, { weeks_ago: 1, avg_strength: 3, n: 1 }]
+  const { maxS } = curveScale(cpts)
+  const y5 = curveY(5, maxS, 160, 28)
+  check('遗忘曲线按最大强度定标（强度 5 在画布内）', maxS >= 5 && y5 >= 28 && y5 <= 132 && curveY(1, maxS, 160, 28) >= 28, JSON.stringify({ maxS, y5 }))
+
+  // 前端源码静态守卫（无法在 node 里渲染 React）：错误条 / 概览刷新 / 清空刷新 / 配置校验 / 无障碍
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const graphSrc = readFileSync(new URL('../src/graph3d.jsx', import.meta.url), 'utf8')
+  const idxSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const vecSrc = readFileSync(new URL('../lib/vectors.js', import.meta.url), 'utf8')
+  const dbSrc = readFileSync(new URL('../lib/db.js', import.meta.url), 'utf8')
+  const storeSrc = readFileSync(new URL('../lib/store.js', import.meta.url), 'utf8')
+  check('前端加载失败显形（loadFail + 错误条 + 重试）',
+    /const \[paneError, setPaneError\]/.test(clientSrc) && /const loadFail = useCallback/.test(clientSrc)
+    && /if \(!d\?\.ok\) setPaneError\(String\(d\?\.error \|\| '未知错误'\)\)/.test(clientSrc)
+    && (clientSrc.match(/loadFail\(d\)/g) || []).length >= 8 && /!!paneError &&/.test(clientSrc))
+  check('前端概览刷新与清空后刷新',
+    /if \(tab === 'overview'\) \{ loadOverview\(\); loadPatrol\(\); loadWorking\(\) \}/.test(clientSrc)
+    && /if \(r\.ok\) onImported\?\.\(\)/.test(clientSrc) && /onImported=\{\(\) => \{ loadOverview\(\); loadList\(\); loadReview\(\); loadRecycle\(\); loadCfg\(\) \}\}/.test(clientSrc))
+  check('星云图主 effect 不再依赖选中/开关',
+    /\}, \[data\]\)\s*\n\s*if \(!data\?\.nodes\?\.length\)/.test(graphSrc) && !/\}, \[data, selectedId/.test(graphSrc)
+    && /optsRef\.current\.paused/.test(graphSrc))
+  check('星云节点列表键盘入口与弹窗无障碍',
+    /role="button" tabIndex=\{0\}/.test(clientSrc) && /aria-expanded=\{open\}/.test(clientSrc)
+    && (clientSrc.match(/role="dialog" aria-modal="true"/g) || []).length >= 2
+    && (clientSrc.match(/e\.key === 'Escape'/g) || []).length >= 2
+    && /键盘 \/ 无障碍入口/.test(clientSrc))
+  check('配置页数字输入保留字符串并校验范围',
+    /stmTtlHours: String\(s\.stmTtlHours \?\? 48\)/.test(clientSrc) && /const NUM_RULES = \{/.test(clientSrc)
+    && /dedupThreshold: \[0\.05, 1,/.test(clientSrc) && /if \(raw === '' \|\| !Number\.isFinite\(n\) \|\| n < lo \|\| n > hi\) \{ setNumErr\(msg\); return \}/.test(clientSrc)
+    && /patch\[k\] = n/.test(clientSrc))
+
+  // B4 working skip 幂等（已完成的待办也不能重复导入）
+  const wRoot = mkdtempSync(path.join(tmpdir(), 'ml-wk-fix-'))
+  const wPayload = {
+    format: 'memory-lattice-export/v3', libraryId: 'lib-wk',
+    memories: [{ title: '待办伴生', body: '伴生正文', kind: 'knowledge', layer: 'ltm', status: 'active' }],
+    working: [{ text: '已经做完的事', kind: 'todo', suggested: 0, created_at: '2026-01-01T00:00:00.000Z', expires_at: '2099-01-01T00:00:00.000Z', done_at: '2026-01-02T00:00:00.000Z' }],
+  }
+  const w1 = importer.applyImport(wRoot, JSON.stringify(wPayload), { mode: 'skip' })
+  const w2 = importer.applyImport(wRoot, JSON.stringify(wPayload), { mode: 'skip' })
+  const wCount = Number(getDb(wRoot).prepare('SELECT COUNT(*) n FROM working').get().n)
+  check('working skip 重复导入不产生重复行', w1.ok && w2.ok && w1.working === 1 && w2.working === 0 && wCount === 1, JSON.stringify({ w1: w1.working, w2: w2.working, wCount }))
+
+  // B9 矛盾检测包含标题否定词
+  const { computeIssues } = await import('../lib/patrol.js')
+  const cRoot = mkdtempSync(path.join(tmpdir(), 'ml-cf-fix-'))
+  const baseText = '团队每周五下午评审代码记录问题'
+  const cA = store.writeMemory(cRoot, { layer: 'ltm', kind: 'knowledge', title: '不要使用旧方案', body: baseText + ' 额外补充说明一些无关的事情', status: 'active' })
+  const cB = store.writeMemory(cRoot, { layer: 'ltm', kind: 'knowledge', title: '使用新方案', body: baseText, status: 'active' })
+  const cfIssues = computeIssues(cRoot, now)
+  check('矛盾检测把标题里的否定词算进去', cfIssues.conflicts.some(([x, y]) => (x.id === cA.id && y.id === cB.id) || (x.id === cB.id && y.id === cA.id)), JSON.stringify(cfIssues.conflicts.map(([x, y]) => [x.id, y.id])))
+
+  // B10 状态机唯一真源
+  check('STATUS_TRANSITIONS 只保留 store 一份真源',
+    !/STATUS_TRANSITIONS/.test(dbSrc) && /sleeping: \['active', 'deleted'\]/.test(storeSrc) && /deleted: \['active', 'sleeping', 'pending', 'rejected'\]/.test(storeSrc))
+
+  // B11 normalizePayload 早退分支字段齐全
+  const badParsed = importer.normalizePayload('{not json')
+  check('normalizePayload 失败结果仍带全部字段',
+    badParsed.ok === false && Array.isArray(badParsed.working) && Array.isArray(badParsed.personaExclusions)
+    && badParsed.config && typeof badParsed.config === 'object' && badParsed.libraryId === '',
+    JSON.stringify(Object.keys(badParsed)))
+
+  // B2 衰减 / hits 变化要进入增量备份
+  const incRoot = mkdtempSync(path.join(tmpdir(), 'ml-inc-fix-'))
+  const hitMem = store.writeMemory(incRoot, { layer: 'ltm', kind: 'knowledge', title: '命中变化条目', body: '命中正文', status: 'active' })
+  getDb(incRoot).prepare("UPDATE memories SET updated_at = '2020-01-01 00:00:00' WHERE id = ?").run(hitMem.id)
+  store.recordHits(incRoot, [hitMem.id])
+  const incHit = backup.buildPayload(incRoot, { since: '2025-01-01T00:00:00.000Z', now })
+  check('命中数变化会进入增量备份', incHit.payload.memories.some((m) => m.id === hitMem.id && m.hits === 1), JSON.stringify(incHit.payload.memories.map((m) => [m.id, m.hits])))
+  const decMem = store.writeMemory(incRoot, { layer: 'ltm', kind: 'knowledge', title: '衰减变化条目', body: '衰减正文', status: 'active' })
+  getDb(incRoot).prepare("UPDATE memories SET updated_at = '2020-01-01 00:00:00', last_decay_at = '2020-01-01T00:00:00.000Z', due_at = ? WHERE id = ?").run(new Date(now - 86400_000).toISOString(), decMem.id)
+  store.sweep(incRoot, {}, now)
+  const incDec = backup.buildPayload(incRoot, { since: '2025-01-01T00:00:00.000Z', now })
+  check('衰减写回会进入增量备份', incDec.payload.memories.some((m) => m.id === decMem.id), JSON.stringify(incDec.payload.memories.map((m) => m.id)))
+
+  // B6 捕获游标哈希键 + 过期清理
+  const prefix = 'x'.repeat(80)
+  check('捕获游标键不因 80 字符截断碰撞', captureMod.cursorKey(prefix + 'A') !== captureMod.cursorKey(prefix + 'B') && captureMod.cursorKey(prefix + 'A').length < 60, captureMod.cursorKey(prefix + 'A'))
+  const curRoot = mkdtempSync(path.join(tmpdir(), 'ml-cur-fix-'))
+  setConfig(getDb(curRoot), captureMod.cursorKey('old-session'), 'old-text')
+  setConfig(getDb(curRoot), captureMod.cursorKey('new-session'), 'new-text')
+  getDb(curRoot).prepare("UPDATE config SET updated_at = '2020-01-01 00:00:00' WHERE key = ?").run(captureMod.cursorKey('old-session'))
+  const pruned = captureMod.pruneCaptureCursors(curRoot, now)
+  const leftCursors = getDb(curRoot).prepare("SELECT key FROM config WHERE key LIKE 'capture_cursor:%'").all().map((r) => r.key)
+  check('过期捕获游标会被清理', pruned === 1 && !leftCursors.includes(captureMod.cursorKey('old-session')) && leftCursors.includes(captureMod.cursorKey('new-session')), JSON.stringify({ pruned, leftCursors }))
+
+  // B5 向量签名不提前改写 + clear 清 waiters
+  check('向量索引重建失败可重试且 clear 清 waiters',
+    !/hit\.sig = sig/.test(vecSrc) && /RETRY_TTL_MS/.test(vecSrc) && /hit\.failedAt/.test(vecSrc)
+    && /buildWaiters\.clear\(\)/.test(vecSrc))
+
+  // B7 / B8 源码守卫
+  check('自动召回多会话不回退最近活跃会话', /if \(activeSessions\.size === 1\) return activeSessions\.values\(\)\.next\(\)\.value/.test(idxSrc) && !/lastActiveSession/.test(idxSrc))
+  check('sweep 定时器动态读取间隔',
+    /sweepTimer = setTimeout\(runSweepTick, sweepIntervalMs\(\)\)/.test(idxSrc) && /clearTimeout\(sweepTimer\)/.test(idxSrc) && !/clearInterval\(sweepTimer\)/.test(idxSrc))
+  check('捕获游标清理接入定时任务', /pruneCaptureCursors\(vaultDir\(\)\)/.test(idxSrc))
+
+  // B1 手动备份：未确认不推进水位，确认后才推进
+  const b1Root = mkdtempSync(path.join(tmpdir(), 'ml-b1-fix-'))
+  store.writeMemory(b1Root, { layer: 'ltm', kind: 'knowledge', title: '水位条目', body: '水位正文', status: 'active' })
+  const b1Handler = createApi({ vaultDir: () => b1Root, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [] })
+  const prod = await callApi(b1Handler, '/backup', { method: 'POST', body: { full: true } })
+  check('手动备份产出后水位不推进（等下载确认）', prod.code === 200 && backup.readWatermark(b1Root) === '', JSON.stringify(backup.readWatermark(b1Root)))
+  const badCommit = await callApi(b1Handler, '/backup/commit', { method: 'POST', body: { watermark: 'not-a-real-watermark' } })
+  const goodCommit = await callApi(b1Handler, '/backup/commit', { method: 'POST', body: { watermark: prod.body.watermark } })
+  check('备份确认后才推进水位', badCommit.code === 400 && goodCommit.code === 200 && backup.readWatermark(b1Root) === prod.body.watermark, JSON.stringify({ bad: badCommit.code, good: goodCommit.code, wm: backup.readWatermark(b1Root) }))
+
+  // B3 CLI 与主实现对齐（加密导出 + 带口令预览）
+  const cliRoot = mkdtempSync(path.join(tmpdir(), 'ml-cli-fix-src-'))
+  const cliTarget = mkdtempSync(path.join(tmpdir(), 'ml-cli-fix-dst-'))
+  store.writeMemory(cliRoot, { layer: 'ltm', kind: 'decision', title: 'CLI 加密导出', body: 'CLI 加密正文', status: 'active' })
+  const cliOut = path.join(tmpdir(), `ml-cli-out-${Date.now()}.json`)
+  const cliPath = new URL('../tools/import-export.mjs', import.meta.url)
+  const cliPathStr = decodeURIComponent(cliPath.pathname.replace(/^\/([A-Za-z]:)/, '$1'))
+  const cliPass = 'correct horse battery'
+  const expRun = spawnSync(process.execPath, [cliPathStr, '--export', cliOut, '--vault', cliRoot, '--passphrase', cliPass], { encoding: 'utf8' })
+  const expRaw = existsSync(cliOut) ? readFileSync(cliOut, 'utf8') : ''
+  check('CLI 导出走统一载荷并支持加密', expRun.status === 0 && backup.isEncryptedEnvelope(expRaw) && !expRaw.includes('CLI 加密正文'), JSON.stringify({ status: expRun.status, err: String(expRun.stderr || '').slice(0, 200) }))
+  const impRun = spawnSync(process.execPath, [cliPathStr, '--import', cliOut, '--vault', cliTarget, '--dry-run', '--mode', 'skip', '--passphrase', cliPass], { encoding: 'utf8' })
+  check('CLI 导入可解密加密备份并预览', impRun.status === 0 && /共 1 条/.test(String(impRun.stdout || '')), JSON.stringify({ status: impRun.status, out: String(impRun.stdout || '').slice(0, 200), err: String(impRun.stderr || '').slice(0, 200) }))
+  rmSync(cliOut, { force: true })
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
