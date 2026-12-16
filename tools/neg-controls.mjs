@@ -196,7 +196,12 @@ for (const c of cases) {
     }
     writeFileSync(p, src.replace(c.from, c.to))
     try {
-      out = execFileSync('node', [`${ROOT}/tools/smoke.mjs`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+      // 固定子进程时区：CI 默认 UTC 时「空格 UTC 被当本地时间解析」会偏 0 小时，
+      // 时区负向控制会空转（本地 +08 能红、CI 却绿）。固定成 +08 让控制在所有环境都能红。
+      out = execFileSync('node', [`${ROOT}/tools/smoke.mjs`], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, TZ: 'Asia/Shanghai' },
+      })
     } catch (e) {
       out = String(e.stdout || '') + String(e.stderr || '')
     }
