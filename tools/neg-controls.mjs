@@ -135,6 +135,23 @@ const cases = [
   { name: '手动备份产出即推进水位', file: 'lib/api.js', from: '        rememberPending(stats.watermark)', to: '        rememberPending(stats.watermark); writeWatermark(root, stats.watermark)', expect: '手动备份产出后水位不推进（等下载确认）' },
   { name: '备份确认接口不写水位', file: 'lib/api.js', from: '        writeWatermark(root, wm)\n        pendingBackupWatermarks.delete(wm)', to: '        pendingBackupWatermarks.delete(wm)', expect: '备份确认后才推进水位' },
   { name: 'CLI 忽略口令参数', file: 'tools/import-export.mjs', from: 'const passphrase = passphraseFromArgs()', to: "const passphrase = ''", expect: 'CLI 导出走统一载荷并支持加密' },
+  // 0.2.19 UI/UX
+  { name: '深色信息卡 chip 样式又泄漏到全局', file: 'src/client.jsx', from: '.ml-node-card .ml-chip {', to: '.ml-chip {', expect: '浅色状态 chip 不再被深色信息卡样式覆盖' },
+  { name: '曲线图例又塞回 SVG 里造成重叠', file: 'src/client.jsx', from: '<div className="ml-curve-legend" aria-hidden="true">', to: '<div className="ml-curve-legend" aria-hidden="true"><span>纵轴：平均强度</span>', expect: '遗忘曲线图例移到图外且坐标标注不重叠' },
+  { name: '配置页又退回单列无分区', file: 'src/client.jsx', from: '<div className="ml-pane ml-config">', to: '<div className="ml-pane">', expect: '配置页分区双列布局且无裸 Markdown 标记' },
+  { name: '工作记忆行又退回重复前缀', file: 'src/client.jsx', from: "<em className=\"ml-chip\">{w.kind === 'promise' ? '承诺' : '待办'}</em>", to: "{w.kind === 'promise' ? '答应过' : '待办'}：", expect: '工作记忆行用类别 chip 而不是重复前缀' },
+  { name: '回收站卡片又整卡降透明度', file: 'src/client.jsx', from: '.ml-card[data-status=deleted] { border-left: 3px solid #9CA3AF; }', to: '.ml-card[data-status=deleted] { opacity: .4; }', expect: '沉睡/驳回/回收站卡片只淡化标题不淡化操作' },
+  { name: '全局 border-box 被去掉', file: 'src/client.jsx', from: '.ml-root, .ml-root *, .ml-root *::before, .ml-root *::after { box-sizing: border-box; }', to: '.ml-root { box-sizing: content-box; }', expect: '面板全局 border-box 防止宽元素撑出横向滚动条' },
+  { name: '概览统计卡不再可点击跳转', file: 'src/client.jsx', from: '<button type="button" className="ml-stat ml-stat-btn" title="去审核中心" onClick={() => setTab(\'review\')}>', to: '<button type="button" className="ml-stat" title="去审核中心" onClick={() => setTab(\'review\')}>', expect: '概览统计卡可点击跳转到对应列表/审核' },
+  // 审核页筛选/排序
+  { name: '列表默认排序被反转', file: 'lib/store.js', from: "  updated_desc: 'datetime(updated_at) DESC, id DESC',", to: "  updated_desc: 'datetime(updated_at) ASC, id ASC',", expect: '列表默认按最近更新排序' },
+  { name: '列表排序参数被忽略', file: 'lib/store.js', from: 'const orderSql = LIST_SORT_SQL[sort] || LIST_SORT_SQL.updated_desc', to: 'const orderSql = LIST_SORT_SQL.updated_desc', expect: '审核列表按创建/更新时间排序' },
+  { name: '提交时间范围筛选被忽略', file: 'lib/store.js', from: 'if (Number.isFinite(sinceMs)) {', to: 'if (false) {', expect: '审核列表按提交时间范围筛选（since）' },
+  { name: '列表接口不传排序参数', file: 'lib/api.js', from: "sort: q.get('sort') || 'updated_desc',", to: "sort: 'updated_desc',", expect: '列表接口透传排序与时间范围参数' },
+  { name: '列表接口不传时间范围', file: 'lib/api.js', from: "since: q.get('since') || '', limit:", to: "since: '', limit:", expect: '列表接口透传排序与时间范围参数' },
+  { name: '审核页去掉排序控件', file: 'src/client.jsx', from: '<select aria-label="排序方式" value={reviewFilter.sort} onChange={(e) => {', to: '<select aria-label="排序" value={reviewFilter.sort} onChange={(e) => {', expect: '审核页筛选支持排序/时间范围/全部来源/分组切换' },
+  { name: '清除筛选不再重置排序', file: 'src/client.jsx', from: "setReviewFilter({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })", to: "setReviewFilter({ layer: '', kind: '', q: '', source: '' })", expect: '审核页搜索防抖且清除筛选重置全部条件' },
+  { name: '审核搜索防抖被去掉', file: 'src/client.jsx', from: 'const q = qDraft.trim()\n      setReviewFilter((f) => (f.q === q ? f : { ...f, q }))', to: 'setReviewFilter((f) => ({ ...f, q: qDraft }))', expect: '审核页搜索防抖且清除筛选重置全部条件' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

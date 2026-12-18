@@ -1711,14 +1711,60 @@ console.log('\n[18] review fixes')
 
   // 5) 审核页筛选：来源/类型/关键词可查，面板有筛选控件
   const rfRoot = mkdtempSync(path.join(tmpdir(), 'ml-review-filter-'))
-  store.writeMemory(rfRoot, { layer: 'ltm', kind: 'knowledge', title: '筛选甲 aria2 提速', body: 'aria2 多线程', source: 'agent' })
-  store.writeMemory(rfRoot, { layer: 'ltm', kind: 'decision', title: '筛选乙 备份策略', body: '增量备份', source: 'promotion' })
+  const rfA = store.writeMemory(rfRoot, { layer: 'ltm', kind: 'knowledge', title: '筛选甲 aria2 提速', body: 'aria2 多线程', source: 'agent' })
+  const rfB = store.writeMemory(rfRoot, { layer: 'ltm', kind: 'decision', title: '筛选乙 备份策略', body: '增量备份', source: 'promotion' })
+  const rfC = store.writeMemory(rfRoot, { layer: 'ltm', kind: 'event', title: '筛选丙 旧库迁移', body: '迁移记录', source: 'migration' })
   const bySource = store.listPage(rfRoot, { status: 'pending', source: 'promotion' })
   const byQ = store.listPage(rfRoot, { status: 'pending', q: 'aria2' })
   const byKind = store.listPage(rfRoot, { status: 'pending', kind: 'knowledge' })
   check('审核筛选按来源/关键词/类型', bySource.total === 1 && byQ.total === 1 && byKind.total === 1
     && bySource.items[0].title.includes('乙') && byQ.items[0].title.includes('甲'))
   check('审核页有筛选控件', clientSrc.includes('reviewFilter') && clientSrc.includes('搜索待审'))
+
+  // 审核排序：时间（创建/更新）与强度；非法排序回退默认、不能拼 SQL
+  const rfDb = getDb(rfRoot)
+  rfDb.prepare('UPDATE memories SET created_at = ?, updated_at = ?, strength = ? WHERE id = ?').run('2026-01-01 00:00:00', '2026-03-01 00:00:00', 3, rfA.id)
+  rfDb.prepare('UPDATE memories SET created_at = ?, updated_at = ?, strength = ? WHERE id = ?').run('2026-02-01 00:00:00', '2026-01-15 00:00:00', 1, rfB.id)
+  rfDb.prepare('UPDATE memories SET created_at = ?, updated_at = ?, strength = ? WHERE id = ?').run('2026-03-01 00:00:00', '2026-02-01 00:00:00', 2, rfC.id)
+  const idsOf = (page) => page.items.map((x) => x.id)
+  const rfDefault = store.listPage(rfRoot, { status: 'pending' })
+  check('列表默认按最近更新排序', eq(idsOf(rfDefault), [rfA.id, rfC.id, rfB.id]), idsOf(rfDefault).join(','))
+  const createdAsc = store.listPage(rfRoot, { status: 'pending', sort: 'created_asc' })
+  const createdDesc = store.listPage(rfRoot, { status: 'pending', sort: 'created_desc' })
+  const updatedAsc = store.listPage(rfRoot, { status: 'pending', sort: 'updated_asc' })
+  check('审核列表按创建/更新时间排序',
+    eq(idsOf(createdAsc), [rfA.id, rfB.id, rfC.id]) && eq(idsOf(createdDesc), [rfC.id, rfB.id, rfA.id])
+    && eq(idsOf(updatedAsc), [rfB.id, rfC.id, rfA.id]),
+    JSON.stringify({ createdAsc: idsOf(createdAsc), createdDesc: idsOf(createdDesc), updatedAsc: idsOf(updatedAsc) }))
+  const strengthDesc = store.listPage(rfRoot, { status: 'pending', sort: 'strength_desc' })
+  const strengthAsc = store.listPage(rfRoot, { status: 'pending', sort: 'strength_asc' })
+  const badSort = store.listPage(rfRoot, { status: 'pending', sort: 'id; DROP TABLE memories;--' })
+  const memCountAfter = Number(getDb(rfRoot).prepare('SELECT COUNT(*) n FROM memories').get().n)
+  check('审核列表按强度排序且非法排序回退白名单',
+    eq(idsOf(strengthDesc), [rfA.id, rfC.id, rfB.id]) && eq(idsOf(strengthAsc), [rfB.id, rfC.id, rfA.id])
+    && eq(idsOf(badSort), [rfA.id, rfC.id, rfB.id]) && memCountAfter === 3,
+    JSON.stringify({ strengthDesc: idsOf(strengthDesc), strengthAsc: idsOf(strengthAsc), badSort: idsOf(badSort), memCountAfter }))
+  const sincePage = store.listPage(rfRoot, { status: 'pending', since: '2026-01-15T00:00:00Z', sort: 'created_asc' })
+  const badSince = store.listPage(rfRoot, { status: 'pending', since: 'not-a-date' })
+  check('审核列表按提交时间范围筛选（since）',
+    sincePage.total === 2 && eq(idsOf(sincePage), [rfB.id, rfC.id]) && badSince.total === 3,
+    JSON.stringify({ since: idsOf(sincePage), badSince: badSince.total }))
+  const rfApi = createApi({ vaultDir: () => rfRoot, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [] })
+  const apiSorted = await callApi(rfApi, '/list?status=pending&sort=created_asc')
+  const apiSince = await callApi(rfApi, '/list?status=pending&since=2026-01-15T00:00:00Z&sort=created_desc')
+  check('列表接口透传排序与时间范围参数',
+    apiSorted.code === 200 && eq(idsOf(apiSorted.body), [rfA.id, rfB.id, rfC.id])
+    && apiSince.code === 200 && apiSince.body.total === 2 && eq(idsOf(apiSince.body), [rfC.id, rfB.id]),
+    JSON.stringify({ apiSorted: idsOf(apiSorted.body || {}), apiSince: idsOf(apiSince.body || {}) }))
+  const reviewUi = clientSrc.slice(clientSrc.indexOf("tab === 'review' &&"), clientSrc.indexOf("tab === 'persona' &&"))
+  check('审核页筛选支持排序/时间范围/全部来源/分组切换',
+    reviewUi.includes('aria-label="排序方式"') && reviewUi.includes('reviewFilter.sort') && reviewUi.includes('reviewFilter.range')
+    && reviewUi.includes('Object.entries(SOURCE_LABEL)') && reviewUi.includes("reviewGroup === 'kind'")
+    && /groupByKind\(reviewItems\)/.test(reviewUi) && clientSrc.includes('reviewRangeSince(reviewFilter.range)'))
+  check('审核页搜索防抖且清除筛选重置全部条件',
+    clientSrc.includes('const [qDraft, setQdraft]') && /setTimeout\(\(\) => \{[\s\S]*?setReviewFilter\(\(f\) => \(f\.q === q \? f : \{ \.\.\.f, q \}\)\)[\s\S]*?\}, 250\)/.test(clientSrc)
+    && clientSrc.includes('const clearReview = () =>')
+    && clientSrc.includes("setReviewFilter({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })"))
 }
 
 // ============ 18. DSH 0.3 适配（issue #2） ============
@@ -1882,6 +1928,28 @@ console.log('\n[20] remaining defect fixes')
     /stmTtlHours: String\(s\.stmTtlHours \?\? 48\)/.test(clientSrc) && /const NUM_RULES = \{/.test(clientSrc)
     && /dedupThreshold: \[0\.05, 1,/.test(clientSrc) && /if \(raw === '' \|\| !Number\.isFinite\(n\) \|\| n < lo \|\| n > hi\) \{ setNumErr\(msg\); return \}/.test(clientSrc)
     && /patch\[k\] = n/.test(clientSrc))
+
+  // ---------- 0.2.19 UI/UX（状态 chip / 曲线标注 / 配置分区 / 待办语义 / 卡片可读性 / 溢出 / 统计卡跳转） ----------
+  check('浅色状态 chip 不再被深色信息卡样式覆盖',
+    /\.ml-node-card \.ml-chip \{/.test(clientSrc) && !/\n\.ml-chip \{[^}]*#b9c4ee/.test(clientSrc))
+  check('遗忘曲线图例移到图外且坐标标注不重叠',
+    clientSrc.includes('className="ml-curve-legend"') && !clientSrc.includes('纵轴：平均强度')
+    && clientSrc.includes('x={PAD - 8}') && clientSrc.includes("textAnchor={first ? 'start' : last ? 'end' : 'middle'}"))
+  check('配置页分区双列布局且无裸 Markdown 标记',
+    clientSrc.includes('className="ml-pane ml-config"') && (clientSrc.match(/className="ml-cfg-sec"/g) || []).length >= 4
+    && clientSrc.includes('className="ml-cfg-grid"') && clientSrc.includes('className="ml-save-bar"')
+    && !clientSrc.includes('**单向跨机同步**'))
+  check('工作记忆行用类别 chip 而不是重复前缀',
+    clientSrc.includes("<em className=\"ml-chip\">{w.kind === 'promise' ? '承诺' : '待办'}</em>")
+    && !clientSrc.includes("{w.kind === 'promise' ? '答应过' : '待办'}："))
+  check('沉睡/驳回/回收站卡片只淡化标题不淡化操作',
+    clientSrc.includes('.ml-card[data-status=deleted] .ml-card-title { opacity: .6; }')
+    && clientSrc.includes('.ml-card[data-status=sleeping] .ml-card-title { opacity: .65; }')
+    && !/\.ml-card\[data-status=(deleted|sleeping|rejected)\] \{ opacity/.test(clientSrc))
+  check('面板全局 border-box 防止宽元素撑出横向滚动条',
+    clientSrc.includes('.ml-root, .ml-root *, .ml-root *::before, .ml-root *::after { box-sizing: border-box; }'))
+  check('概览统计卡可点击跳转到对应列表/审核',
+    clientSrc.includes('const jumpList = (patch) =>') && (clientSrc.match(/className="ml-stat ml-stat-btn"/g) || []).length >= 4)
 
   // B4 working skip 幂等（已完成的待办也不能重复导入）
   const wRoot = mkdtempSync(path.join(tmpdir(), 'ml-wk-fix-'))

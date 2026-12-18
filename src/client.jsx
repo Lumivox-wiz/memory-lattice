@@ -15,6 +15,7 @@ const API = '/memory-lattice/api'
 
 const CSS = `
 .ml-root { color: var(--dsw-alias-label-primary, #1f2937); font-size: 13px; }
+.ml-root, .ml-root *, .ml-root *::before, .ml-root *::after { box-sizing: border-box; }
 .ml-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 12px; }
 .ml-tab { border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
   border-radius: 8px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
@@ -23,18 +24,26 @@ const CSS = `
 .ml-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
 .ml-stat { text-align: center; background: linear-gradient(145deg, var(--dsw-alias-bg-layer-1, #fff), var(--dsw-alias-bg-base, #f4f6fb));
   border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 12px; padding: 10px 4px;
-  transition: transform .15s ease, box-shadow .15s ease; }
-.ml-stat:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(30,50,120,.1); }
+  font: inherit; color: inherit; transition: transform .15s ease, box-shadow .15s ease; }
+.ml-stat-btn { cursor: pointer; }
+.ml-stat-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(30,50,120,.1);
+  border-color: var(--dsw-alias-accent, #2563eb); }
+.ml-stat-btn:focus-visible { outline: 2px solid var(--dsw-alias-accent, #2563eb); outline-offset: 2px; }
 .ml-stat b { display: block; font-size: 20px; line-height: 1.3; }
 .ml-stat span { font-size: 11px; opacity: .65; }
 .ml-panel { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
   border-radius: 10px; padding: 12px 14px; }
-.ml-panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-weight: 600; }
+.ml-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-weight: 600; }
 .ml-bars { display: flex; flex-direction: column; gap: 6px; }
 .ml-bar-row { display: grid; grid-template-columns: 84px 1fr 32px; align-items: center; gap: 8px; font-size: 12px; }
 .ml-bar { height: 12px; background: var(--dsw-alias-bg-base, #f3f4f6); border-radius: 6px; overflow: hidden; }
 .ml-bar i { display: block; height: 100%; border-radius: 6px; transition: width .3s; }
-.ml-curve { width: 100%; max-height: 180px; }
+.ml-curve { display: block; width: 100%; max-width: 640px; height: auto; }
+.ml-curve-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; margin: 2px 0 4px;
+  color: var(--dsw-alias-label-secondary, #6b7280); }
+.ml-curve-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.ml-curve-legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--dsw-alias-accent, #2563eb); }
+.ml-curve-legend i.ml-theory { border-top: 1.5px dashed #9ca3af; }
 .ml-filter { display: flex; gap: 6px; flex-wrap: wrap; }
 .ml-filter input[type=text], .ml-filter input:not([type]) { flex: 1; min-width: 140px; padding: 6px 10px;
   border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
@@ -45,9 +54,12 @@ const CSS = `
   border-radius: 10px; padding: 8px 12px; transition: border-color .15s, box-shadow .15s; }
 .ml-card:hover { border-color: var(--dsw-alias-accent, #2563eb); box-shadow: 0 3px 14px rgba(30,50,120,.08); }
 .ml-card[data-status=pending] { border-left: 3px solid #F59E0B; }
-.ml-card[data-status=sleeping] { opacity: .6; border-left: 3px solid #6B7280; }
-.ml-card[data-status=rejected] { opacity: .5; }
-.ml-card[data-status=deleted] { opacity: .4; }
+.ml-card[data-status=sleeping] { border-left: 3px solid #6B7280; }
+.ml-card[data-status=sleeping] .ml-card-title { opacity: .65; }
+.ml-card[data-status=rejected] { border-left: 3px solid #9CA3AF; }
+.ml-card[data-status=rejected] .ml-card-title { opacity: .55; }
+.ml-card[data-status=deleted] { border-left: 3px solid #9CA3AF; }
+.ml-card[data-status=deleted] .ml-card-title { opacity: .6; }
 .ml-card-head { display: flex; align-items: center; gap: 8px; cursor: pointer; width: 100%; border: none; background: transparent;
   color: inherit; font: inherit; padding: 0; text-align: left; }
 .ml-card-head:focus-visible, .ml-snap:focus-visible { outline: 2px solid var(--dsw-alias-accent, #2563eb); outline-offset: 2px; }
@@ -59,8 +71,8 @@ const CSS = `
   color: var(--dsw-alias-label-secondary, #6b7280); }
 .ml-kind-group-head b { font-size: 13px; color: var(--dsw-alias-label-primary, #111827); }
 .ml-card-meta { display: flex; gap: 4px; flex: none; }
-.ml-chip { font-size: 10px; font-style: normal; padding: 1px 6px; border-radius: 999px;
-  background: var(--dsw-alias-bg-base, #f3f4f6); color: var(--dsw-alias-label-secondary, #666); }
+.ml-chip { font-size: 10px; font-style: normal; padding: 1px 7px; border-radius: 999px;
+  background: rgba(127,127,127,.14); color: var(--dsw-alias-label-secondary, #555); }
 .ml-chip-stm { background: rgba(6,182,212,.15); color: #0891b2; }
 .ml-chip-pending { background: rgba(245,158,11,.18); color: #b45309; }
 .ml-chip-sleeping { background: rgba(107,114,128,.18); }
@@ -120,8 +132,9 @@ const CSS = `
 .ml-node-card-head button { flex: none; color: #dbe3ff !important; border-color: rgba(120,140,220,.4) !important;
   background: transparent !important; width: 22px; height: 22px; padding: 0; line-height: 1; border-radius: 6px; }
 .ml-node-card-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.ml-chip { font-size: 10px; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(150,165,220,.35);
-  color: #b9c4ee; font-style: normal; white-space: nowrap; }
+/* 深色信息卡里的 chip 样式：必须限定在 .ml-node-card 下，避免覆盖浅色界面的状态 chip */
+.ml-node-card .ml-chip { font-size: 10px; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(150,165,220,.35);
+  background: transparent; color: #b9c4ee; font-style: normal; white-space: nowrap; }
 .ml-node-card-row { display: flex; align-items: center; gap: 8px; }
 .ml-node-card-row > span { opacity: .7; flex: none; }
 .ml-node-card-row .ml-bar { flex: 1; height: 6px; border-radius: 999px; background: rgba(255,255,255,.12); overflow: hidden; }
@@ -138,8 +151,10 @@ const CSS = `
 .ml-patrol { white-space: pre-wrap; word-break: break-word; font: 11px/1.6 ui-monospace, monospace; margin: 8px 0 0;
   max-height: 320px; overflow: auto; background: var(--dsw-alias-bg-base, #f9fafb); border-radius: 8px; padding: 10px 12px;
   color: var(--dsw-alias-label-secondary, #555); }
-.ml-working-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0;
+.ml-working-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0;
   border-bottom: 1px dashed var(--dsw-alias-border-l1, #e5e7eb); font-size: 12px; }
+.ml-working-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.ml-working-main .ml-chip { flex: none; }
 .ml-working-row:last-child { border-bottom: none; }
 .ml-working-row button { border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
   border-radius: 7px; padding: 3px 10px; font-size: 11px; cursor: pointer; }
@@ -161,15 +176,35 @@ const CSS = `
   background: var(--dsw-alias-bg-base, #f9fafb); }
 .ml-diff-add { color: #0f7b3f; }
 .ml-diff-del { color: #b42318; }
-.ml-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; max-width: 380px; }
+.ml-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; max-width: 560px; }
 .ml-field > span { font-size: 12px; font-weight: 500; }
 .ml-field input, .ml-field select { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
   background: var(--dsw-alias-bg-base, #f9fafb); color: inherit; font-size: 12px; }
-.ml-field small { opacity: .5; font-size: 10.5px; }
-.ml-field-check { flex-direction: row; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.ml-field small { opacity: .6; font-size: 11px; line-height: 1.45; }
+.ml-field-check { flex-direction: row; align-items: flex-start; gap: 4px 8px; flex-wrap: wrap; max-width: none; }
+.ml-field-check input { margin-top: 2px; flex: none; }
 .ml-field-check > span { white-space: nowrap; flex: none; }
-.ml-field-check small { margin-left: 4px; flex: 1; min-width: 0; }
-.ml-actions { margin-top: 10px; }
+.ml-field-check small { margin-left: 22px; flex: 0 0 calc(100% - 22px); min-width: 0; }
+.ml-actions { margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ml-config .ml-cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 18px; align-items: start; }
+.ml-config .ml-field, .ml-config .ml-import { max-width: none; }
+.ml-config .ml-import { margin-bottom: 10px; }
+.ml-config .ml-import + .ml-import { padding-top: 10px; border-top: 1px dashed var(--dsw-alias-border-l1, #e5e7eb); }
+.ml-cfg-sec { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
+  border-radius: 12px; padding: 12px 14px 4px; }
+.ml-sec-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 13px; font-weight: 600; margin-bottom: 10px; padding-bottom: 6px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1, #e5e7eb); }
+.ml-sec-title .ml-dim { font-weight: 400; }
+.ml-panel summary { cursor: pointer; font-weight: 600; }
+.ml-span-2 { grid-column: 1 / -1; }
+.ml-save-bar { position: sticky; bottom: -1px; z-index: 5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px; background: var(--dsw-alias-bg-base, #f9fafb);
+  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 10px; box-shadow: 0 -4px 14px rgba(15,23,42,.06); }
+.ml-save-bar .ml-actions { margin-top: 0; }
+.ml-note-err { color: #dc2626; font-size: 11.5px; }
+.ml-note-ok { color: #0f7b3f; font-size: 11.5px; }
+button:disabled { opacity: .5; cursor: not-allowed; }
 /* 保留策略：按类型的「期限 + 条数」双列输入（替代 "kind:days" 手写字符串） */
 .ml-retention-head { display: grid; grid-template-columns: 68px 1fr 1fr; gap: 6px; font-size: 11px; opacity: .55; padding: 0 8px; }
 .ml-retention-head span:not(:first-child) { text-align: right; }
@@ -187,10 +222,12 @@ const CSS = `
 /* 导入 / 迁移 */
 .ml-import-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
 .ml-import-row input[type="file"] { font-size: 12px; max-width: 100%; }
-.ml-import-row select, .ml-import-row input[type="text"], .ml-import-row input:not([type]) {
+.ml-import-row select, .ml-import-row input[type="text"], .ml-import-row input[type="password"], .ml-import-row input:not([type]) {
   font-size: 12px; padding: 5px 8px; border-radius: 7px; max-width: 100%;
   border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
   background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; }
+.ml-q-tag-form { display: flex; gap: 5px; align-items: center; margin: 0; }
+.ml-q-tag-form .ml-q-tag { width: 118px; }
 .ml-import-preview { border: 1px dashed var(--dsw-alias-border-l2, #d1d5db); border-radius: 8px;
   padding: 8px 10px; margin: 6px 0; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 .ml-toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 99999;
@@ -287,6 +324,27 @@ const fmtDate = (iso) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+// 审核页「时间范围」预设 → 起始时间（按本地自然日/滚动天数计算，交给后端按 UTC 比较）
+const reviewRangeSince = (range) => {
+  const now = Date.now()
+  if (range === 'today') {
+    const d = new Date(now)
+    d.setHours(0, 0, 0, 0)
+    return d.toISOString()
+  }
+  if (range === '7d') return new Date(now - 7 * 86400_000).toISOString()
+  if (range === '30d') return new Date(now - 30 * 86400_000).toISOString()
+  return ''
+}
+const REVIEW_SORTS = [
+  ['updated_desc', '最近更新'],
+  ['created_desc', '最新创建'],
+  ['created_asc', '最早创建（等待最久）'],
+  ['updated_asc', '最早更新'],
+  ['strength_desc', '强度由高到低'],
+  ['strength_asc', '强度由低到高'],
+]
+
 // ---------- 星云选中信息卡：点击星球后展示具体信息 ----------
 function NodeInfoCard({ node, neighbors, onClose }) {
   if (!node) return null
@@ -349,7 +407,7 @@ function mdToHtml(md) {
 // ---------- 遗忘曲线 SVG ----------
 function CurveChart({ curve }) {
   // 曲线数据：weeks_ago → avg_strength；补画理论艾宾浩斯保留率作对照
-  const W = 520, H = 160, PAD = 28
+  const W = 560, H = 180, PAD = 40
   const pts = (curve || []).filter((c) => c.weeks_ago >= 0 && c.n > 0).slice(0, 5)
   if (!pts.length) return <div className="ml-empty">还没有可画的曲线 —— 长期记忆积累后再看。</div>
   const maxW = Math.max(...pts.map((p) => p.weeks_ago), 4)
@@ -362,24 +420,36 @@ function CurveChart({ curve }) {
     const s = Math.exp(-d / 2.5)
     theory.push(`${theory.length ? 'L' : 'M'}${x(d / 7).toFixed(1)},${y(s).toFixed(1)}`)
   }
+  const midS = maxS / 2
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="ml-curve" role="img" aria-label="遗忘曲线：实际强度与理论保留率">
-      <line x1={PAD} y1={H - PAD} x2={W - PAD} y2={H - PAD} stroke="var(--dsw-alias-border-l1, #ddd)" />
-      <line x1={PAD} y1={PAD} x2={PAD} y2={H - PAD} stroke="var(--dsw-alias-border-l1, #ddd)" />
-      <path d={theory.join(' ')} fill="none" strokeDasharray="4 3" stroke="var(--dsw-alias-border-l2, #aaa)" strokeWidth="1.2" />
-      <path d={actual} fill="none" stroke="var(--dsw-alias-accent, #2563eb)" strokeWidth="2" />
-      <text x={PAD + 2} y={PAD - 10} fontSize="10" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">纵轴：平均强度 0–{Number(maxS.toFixed(1))}</text>
-      <text x={PAD + 5} y={H - PAD - 3} fontSize="9" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">0</text>
-      <text x={PAD + 5} y={PAD + 10} fontSize="9" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">{Number(maxS.toFixed(1))}</text>
-      {pts.map((p) => (
-        <g key={p.weeks_ago}>
-          <circle cx={x(p.weeks_ago)} cy={y(p.avg_strength)} r="3.5" fill="var(--dsw-alias-accent, #2563eb)" />
-          <text x={x(p.weeks_ago)} y={H - 8} fontSize="10" textAnchor="middle" fill="var(--dsw-alias-label-secondary, #888)">{p.weeks_ago}周前</text>
-          <text x={x(p.weeks_ago)} y={y(p.avg_strength) - 8} fontSize="10" textAnchor="middle" fill="var(--dsw-alias-label-primary, #333)">{p.avg_strength}</text>
-        </g>
-      ))}
-      <text x={PAD + 2} y={16} fontSize="10" textAnchor="start" fill="var(--dsw-alias-label-secondary, #888)">虚线 = 无复习的理论遗忘曲线（保留率 0–1，同轴按最大强度缩放）</text>
-    </svg>
+    <div>
+      <div className="ml-curve-legend" aria-hidden="true">
+        <span><i />实际平均强度</span>
+        <span><i className="ml-theory" />理论保留率（同轴按最大强度缩放）</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="ml-curve" role="img" aria-label="遗忘曲线：实际平均强度与理论保留率">
+        <line x1={PAD} y1={H - PAD} x2={W - PAD} y2={H - PAD} stroke="var(--dsw-alias-border-l1, #ddd)" />
+        <line x1={PAD} y1={PAD} x2={PAD} y2={H - PAD} stroke="var(--dsw-alias-border-l1, #ddd)" />
+        <line x1={PAD} y1={y(midS)} x2={W - PAD} y2={y(midS)} stroke="var(--dsw-alias-border-l1, #ddd)" strokeDasharray="2 4" />
+        <path d={theory.join(' ')} fill="none" strokeDasharray="4 3" stroke="var(--dsw-alias-border-l2, #aaa)" strokeWidth="1.2" />
+        <path d={actual} fill="none" stroke="var(--dsw-alias-accent, #2563eb)" strokeWidth="2" />
+        <text x={PAD - 8} y={PAD + 4} fontSize="10" textAnchor="end" fill="var(--dsw-alias-label-secondary, #888)">{Number(maxS.toFixed(1))}</text>
+        <text x={PAD - 8} y={y(midS) + 4} fontSize="9" textAnchor="end" fill="var(--dsw-alias-label-secondary, #888)">{Number(midS.toFixed(1))}</text>
+        <text x={PAD - 8} y={H - PAD + 4} fontSize="10" textAnchor="end" fill="var(--dsw-alias-label-secondary, #888)">0</text>
+        {pts.map((p, i) => {
+          const first = i === 0
+          const last = !first && i === pts.length - 1 && p.weeks_ago >= maxW
+          return (
+            <g key={p.weeks_ago}>
+              <circle cx={x(p.weeks_ago)} cy={y(p.avg_strength)} r="3.5" fill="var(--dsw-alias-accent, #2563eb)" />
+              <text x={x(p.weeks_ago)} y={H - 8} fontSize="10" textAnchor="middle" fill="var(--dsw-alias-label-secondary, #888)">{p.weeks_ago}周前</text>
+              <text x={x(p.weeks_ago) + (first ? 6 : last ? -6 : 0)} y={y(p.avg_strength) - 8} fontSize="10"
+                textAnchor={first ? 'start' : last ? 'end' : 'middle'} fill="var(--dsw-alias-label-primary, #333)">{p.avg_strength}</text>
+            </g>
+          )
+        })}
+      </svg>
+    </div>
   )
 }
 
@@ -391,7 +461,7 @@ function MemoryCard({ m, onAct, selectable }) {
     <div className="ml-card" data-layer={m.layer} data-status={m.status}>
       <button type="button" className="ml-card-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="ml-kind-dot" style={{ background: kindColor }} title={KIND_LABEL[m.kind] || m.kind} />
-        <span className="ml-card-title">{m.title}</span>
+        <span className="ml-card-title" title={m.title}>{m.title}</span>
         <span className="ml-card-meta">
           {m.layer === 'stm' ? <em className="ml-chip ml-chip-stm">短期</em> : <em className="ml-chip" title={'强度 ' + m.strength}>强度 {Number(m.strength).toFixed(2)}</em>}
           {m.status !== 'active' && <em className={'ml-chip ml-chip-' + m.status}>{STATUS_LABEL[m.status] || m.status}</em>}
@@ -443,7 +513,9 @@ export function App({ t }) {
   const [reviewTotal, setReviewTotal] = useState(0)
   const [recycleTotal, setRecycleTotal] = useState(0)
   const [filter, setFilter] = useState({ layer: '', status: '', kind: '', q: '' })
-  const [reviewFilter, setReviewFilter] = useState({ layer: '', kind: '', q: '', source: '' })
+  const [reviewFilter, setReviewFilter] = useState({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })
+  const [qDraft, setQdraft] = useState('')
+  const [reviewGroup, setReviewGroup] = useState('kind')
   const [graphData, setGraphData] = useState(null)
   const [persona, setPersona] = useState(null)
   const [patrol, setPatrol] = useState(null)
@@ -511,9 +583,14 @@ export function App({ t }) {
   }, [filter, loadFail])
   const loadReview = useCallback((append = false) => {
     const seq = ++reviewSeq.current
-    const p = new URLSearchParams(Object.entries(reviewFilter).filter(([, v]) => v))
+    const p = new URLSearchParams()
     p.set('status', 'pending')
     p.set('offset', String(reviewPager.current.requestOffset(append)))
+    for (const k of ['layer', 'kind', 'q', 'source', 'sort']) {
+      if (reviewFilter[k]) p.set(k, reviewFilter[k])
+    }
+    const since = reviewRangeSince(reviewFilter.range)
+    if (since) p.set('since', since)
     api('/list?' + p).then((d) => {
       if (seq !== reviewSeq.current) return
       if (!loadFail(d)) return
@@ -543,6 +620,15 @@ export function App({ t }) {
   useEffect(() => { if (tab === 'overview') { loadOverview(); loadPatrol(); loadWorking() } }, [tab, loadOverview, loadPatrol, loadWorking])
   useEffect(() => { if (tab === 'list') loadList() }, [tab, loadList])
   useEffect(() => { if (tab === 'review') loadReview() }, [tab, loadReview])
+  // 审核页搜索防抖：输入停顿 250ms 才请求，避免每敲一个字都打一次 /list
+  useEffect(() => {
+    if (tab !== 'review') return
+    const t = setTimeout(() => {
+      const q = qDraft.trim()
+      setReviewFilter((f) => (f.q === q ? f : { ...f, q }))
+    }, 250)
+    return () => clearTimeout(t)
+  }, [qDraft, tab])
   useEffect(() => { if (tab === 'graph') loadGraph() }, [tab, loadGraph])
   useEffect(() => { if (tab === 'persona') loadPersona() }, [tab, loadPersona])
   useEffect(() => { if (tab === 'config') loadCfg() }, [tab, loadCfg])
@@ -580,6 +666,18 @@ export function App({ t }) {
 
   const pendingCount = ov?.totals?.pending ?? 0
   const recycleCount = ov?.totals?.deleted ?? 0
+  const jumpList = (patch) => {
+    setFilter({ layer: '', status: '', kind: '', q: '', ...patch })
+    setTab('list')
+  }
+  const reviewFilterActive = !!(reviewFilter.q || reviewFilter.layer || reviewFilter.kind || reviewFilter.source
+    || reviewFilter.range || reviewFilter.sort !== 'updated_desc')
+  const clearReview = () => {
+    setQdraft('')
+    setReviewGroup('kind')
+    setReviewFilter({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })
+  }
+  const applyReviewQuery = () => setReviewFilter((f) => ({ ...f, q: qDraft.trim() }))
   const TABS = [
     ['overview', '概览'], ['list', '记忆'], ['review', `审核${pendingCount ? ` (${pendingCount})` : ''}`],
     ['persona', '人格'], ['graph', '云图'], ['config', '配置'],
@@ -616,18 +714,18 @@ export function App({ t }) {
       {tab === 'overview' && ov && (
         <div className="ml-pane">
           <div className="ml-stats">
-            <div className="ml-stat"><b>{ov.totals.ltmActive}</b><span>长期记忆</span></div>
-            <div className="ml-stat"><b>{ov.totals.stmActive}</b><span>短期记忆</span></div>
-            <div className="ml-stat"><b>{ov.totals.pending}</b><span>待审核</span></div>
+            <button type="button" className="ml-stat ml-stat-btn" title="查看长期记忆" onClick={() => jumpList({ layer: 'ltm', status: 'active' })}><b>{ov.totals.ltmActive}</b><span>长期记忆</span></button>
+            <button type="button" className="ml-stat ml-stat-btn" title="查看短期记忆" onClick={() => jumpList({ layer: 'stm', status: 'active' })}><b>{ov.totals.stmActive}</b><span>短期记忆</span></button>
+            <button type="button" className="ml-stat ml-stat-btn" title="去审核中心" onClick={() => setTab('review')}><b>{ov.totals.pending}</b><span>待审核</span></button>
             <div className="ml-stat"><b>{ov.due}</b><span>待复习（到期）</span></div>
-            <div className="ml-stat"><b>{ov.totals.sleeping}</b><span>沉睡中</span></div>
+            <button type="button" className="ml-stat ml-stat-btn" title="查看沉睡记忆" onClick={() => jumpList({ status: 'sleeping' })}><b>{ov.totals.sleeping}</b><span>沉睡中</span></button>
           </div>
           <div className="ml-panel">
             <div className="ml-panel-head"><span>记忆强度分布（长期）</span><button onClick={runSweep}>立即清扫</button></div>
             <div className="ml-bars">
               <div className="ml-bar-row"><span>强 (≥2)</span><div className="ml-bar"><i style={{ width: pct(ov.strengthBuckets.high, ov.totals.ltmActive), background: '#10B981' }} /></div><b>{ov.strengthBuckets.high}</b></div>
-              <div className="ml-bar-row"><span>中 (0.6-2)</span><div className="ml-bar"><i style={{ width: pct(ov.strengthBuckets.mid, ov.totals.ltmActive), background: '#F59E0B' }} /></div><b>{ov.strengthBuckets.mid}</b></div>
-              <div className="ml-bar-row"><span>弱 (≤0.6)</span><div className="ml-bar"><i style={{ width: pct(ov.strengthBuckets.low, ov.totals.ltmActive), background: '#EF4444' }} /></div><b>{ov.strengthBuckets.low}</b></div>
+              <div className="ml-bar-row"><span>中 (0.6–2)</span><div className="ml-bar"><i style={{ width: pct(ov.strengthBuckets.mid, ov.totals.ltmActive), background: '#F59E0B' }} /></div><b>{ov.strengthBuckets.mid}</b></div>
+              <div className="ml-bar-row"><span>弱 (&lt;0.6)</span><div className="ml-bar"><i style={{ width: pct(ov.strengthBuckets.low, ov.totals.ltmActive), background: '#EF4444' }} /></div><b>{ov.strengthBuckets.low}</b></div>
             </div>
           </div>
           <div className="ml-panel">
@@ -664,7 +762,7 @@ export function App({ t }) {
                     {queue.neverHit.map((it) => (
                       <div key={it.id} className="ml-q-row">
                         <span className="ml-q-id">#{it.id}</span>
-                        <span className="ml-q-title">{it.title}</span>
+                        <span className="ml-q-title" title={it.title}>{it.title}</span>
                         <span className="ml-q-actions">
                           <button onClick={() => patrolAct('strengthen', { ids: [it.id] })}>留用·强化</button>
                           <button className="ml-danger" onClick={() => patrolAct('delete', { ids: [it.id] })}>删除</button>
@@ -676,7 +774,7 @@ export function App({ t }) {
                     <div className="ml-q-sec">疑似重复（{queue.dups.length} 对）· 选一条保留，另一条归档</div>
                     {queue.dups.map((p) => (
                       <div key={p.a.id + '-' + p.b.id} className="ml-q-row">
-                        <span className="ml-q-title">#{p.a.id} {p.a.title} ↔ #{p.b.id} {p.b.title}</span>
+                        <span className="ml-q-title" title={`#${p.a.id} ${p.a.title} ↔ #${p.b.id} ${p.b.title}`}>#{p.a.id} {p.a.title} ↔ #{p.b.id} {p.b.title}</span>
                         <span className="ml-q-actions">
                           <button onClick={() => patrolAct('merge', { keep: p.a.id, ids: [p.a.id, p.b.id] })}>保留 A</button>
                           <button onClick={() => patrolAct('merge', { keep: p.b.id, ids: [p.a.id, p.b.id] })}>保留 B</button>
@@ -688,7 +786,7 @@ export function App({ t }) {
                     <div className="ml-q-sec">矛盾候选（{queue.conflicts.length} 对）· 口径相反，选一条留下</div>
                     {queue.conflicts.map((p) => (
                       <div key={p.a.id + '-' + p.b.id} className="ml-q-row">
-                        <span className="ml-q-title">#{p.a.id} {p.a.title} ↔ #{p.b.id} {p.b.title}</span>
+                        <span className="ml-q-title" title={`#${p.a.id} ${p.a.title} ↔ #${p.b.id} ${p.b.title}`}>#{p.a.id} {p.a.title} ↔ #{p.b.id} {p.b.title}</span>
                         <span className="ml-q-actions">
                           <button onClick={() => patrolAct('delete', { ids: [p.b.id] })}>删 B</button>
                           <button onClick={() => patrolAct('delete', { ids: [p.a.id] })}>删 A</button>
@@ -702,7 +800,7 @@ export function App({ t }) {
                     {queue.fading.map((it) => (
                       <div key={it.id} className="ml-q-row">
                         <span className="ml-q-id">#{it.id}</span>
-                        <span className="ml-q-title">{it.title}</span>
+                        <span className="ml-q-title" title={it.title}>{it.title}</span>
                         <span className="ml-q-actions">
                           <button onClick={() => patrolAct('strengthen', { ids: [it.id] })}>强化</button>
                           <button onClick={() => patrolAct('sleep', { ids: [it.id] })}>任它睡</button>
@@ -715,13 +813,16 @@ export function App({ t }) {
                     {queue.unclassified.map((it) => (
                       <div key={it.id} className="ml-q-row">
                         <span className="ml-q-id">#{it.id}</span>
-                        <span className="ml-q-title">{it.title}</span>
+                        <span className="ml-q-title" title={it.title}>{it.title}</span>
                         <span className="ml-q-actions">
-                          <input
-                            className="ml-q-tag"
-                            placeholder="标签"
-                            onKeyDown={(e) => { if (e.key === 'Enter' && e.target.value.trim()) patrolAct('tag', { ids: [it.id], tag: e.target.value.trim() }) }}
-                          />
+                          <form className="ml-q-tag-form" onSubmit={(e) => {
+                            e.preventDefault()
+                            const v = String(new FormData(e.currentTarget).get('tag') || '').trim()
+                            if (v) patrolAct('tag', { ids: [it.id], tag: v })
+                          }}>
+                            <input className="ml-q-tag" name="tag" placeholder="输入标签后回车" aria-label={'给 #' + it.id + ' 添加标签'} />
+                            <button type="submit">添加</button>
+                          </form>
                         </span>
                       </div>
                     ))}
@@ -734,9 +835,10 @@ export function App({ t }) {
               <div className="ml-panel-head"><span>待办 / 承诺（工作记忆）</span></div>
               {working.map((w) => (
                 <div key={w.id} className="ml-working-row">
-                  <span>
+                  <span className="ml-working-main">
                     {w.suggested ? <em className="ml-chip ml-chip-pending">建议</em> : null}
-                    {w.kind === 'promise' ? '答应过' : '待办'}：{w.text}
+                    <em className="ml-chip">{w.kind === 'promise' ? '承诺' : '待办'}</em>
+                    <span>{w.text}</span>
                   </span>
                   <span className="ml-q-actions">
                     {w.suggested
@@ -797,37 +899,67 @@ export function App({ t }) {
         <div className="ml-pane">
           <div className="ml-hint">长期记忆写入与晋升都要过这里：通过 → 生效参与召回；驳回 → 进已驳回（可重新提交）。</div>
           <div className="ml-filter">
-            <input placeholder="搜索待审…" value={reviewFilter.q} onChange={(e) => setReviewFilter({ ...reviewFilter, q: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && loadReview()} />
-            <select value={reviewFilter.layer} onChange={(e) => setReviewFilter({ ...reviewFilter, layer: e.target.value })}>
+            <input
+              placeholder="搜索待审标题或正文…" aria-label="搜索待审记忆"
+              value={qDraft} onChange={(e) => setQdraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') applyReviewQuery() }}
+            />
+            <select aria-label="按层次筛选" value={reviewFilter.layer} onChange={(e) => setReviewFilter({ ...reviewFilter, layer: e.target.value })}>
               <option value="">全部层次</option><option value="ltm">长期</option><option value="stm">短期</option>
             </select>
-            <select value={reviewFilter.kind} onChange={(e) => setReviewFilter({ ...reviewFilter, kind: e.target.value })}>
+            <select aria-label="按类型筛选" value={reviewFilter.kind} onChange={(e) => setReviewFilter({ ...reviewFilter, kind: e.target.value })}>
               <option value="">全部类型</option>
               {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <select value={reviewFilter.source} onChange={(e) => setReviewFilter({ ...reviewFilter, source: e.target.value })}>
-              <option value="">全部来源</option><option value="agent">Agent 写入</option><option value="promotion">短期晋升</option>
-              <option value="auto">自动捕获</option><option value="auto-fallback">捕获降级</option><option value="import">导入</option>
+            <select aria-label="按来源筛选" value={reviewFilter.source} onChange={(e) => setReviewFilter({ ...reviewFilter, source: e.target.value })}>
+              <option value="">全部来源</option>
+              {Object.entries(SOURCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <button onClick={() => loadReview()}>查询</button>
-            {(reviewFilter.q || reviewFilter.layer || reviewFilter.kind || reviewFilter.source) && (
-              <button onClick={() => setReviewFilter({ layer: '', kind: '', q: '', source: '' })}>清除筛选</button>
-            )}
+            <select aria-label="按提交时间范围筛选" value={reviewFilter.range} onChange={(e) => setReviewFilter({ ...reviewFilter, range: e.target.value })}>
+              <option value="">全部时间</option><option value="today">今天提交</option>
+              <option value="7d">近 7 天</option><option value="30d">近 30 天</option>
+            </select>
+            <select aria-label="排序方式" value={reviewFilter.sort} onChange={(e) => {
+              const sort = e.target.value
+              setReviewFilter({ ...reviewFilter, sort })
+              // 选时间/强度排序时自动切到平铺，避免类别分组打散全局顺序；仍可手动切回分组
+              setReviewGroup(sort === 'updated_desc' ? 'kind' : 'none')
+            }}>
+              {REVIEW_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+            <select aria-label="列表分组方式" value={reviewGroup} onChange={(e) => setReviewGroup(e.target.value)}>
+              <option value="kind">按类别分组</option>
+              <option value="none">不分组（按排序平铺）</option>
+            </select>
+            <button type="button" onClick={applyReviewQuery}>查询</button>
+            {reviewFilterActive && <button type="button" onClick={clearReview}>清除筛选</button>}
+            <span className="ml-dim">{reviewFilterActive ? '筛选后 ' : ''}共 {reviewTotal} 条待审</span>
           </div>
           {reviewItems.length
-            ? groupByKind(reviewItems).map(([kind, items]) => (
-              <div className="ml-kind-group" key={kind}>
-                <div className="ml-kind-group-head">
-                  <span className="ml-kind-dot" style={{ background: KIND_COLOR[kind] || '#6B7280' }} />
-                  <b>{KIND_LABEL[kind] || kind}</b>
-                  <span>{items.length} 条待审</span>
+            ? (reviewGroup === 'kind'
+              ? groupByKind(reviewItems).map(([kind, items]) => (
+                <div className="ml-kind-group" key={kind}>
+                  <div className="ml-kind-group-head">
+                    <span className="ml-kind-dot" style={{ background: KIND_COLOR[kind] || '#6B7280' }} />
+                    <b>{KIND_LABEL[kind] || kind}</b>
+                    <span>{items.length} 条待审</span>
+                  </div>
+                  {items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} />)}
                 </div>
-                {items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} />)}
-              </div>
-            ))
-            : <div className="ml-empty">{(reviewFilter.q || reviewFilter.layer || reviewFilter.kind || reviewFilter.source) ? '没有匹配筛选条件的待审记忆' : '审核队列是空的 ✓'}</div>}
+              ))
+              : (
+                <div className="ml-kind-group">
+                  <div className="ml-kind-group-head">
+                    <span className="ml-kind-dot" style={{ background: 'var(--dsw-alias-accent, #2563eb)' }} />
+                    <b>按当前排序</b>
+                    <span>{reviewItems.length} 条待审</span>
+                  </div>
+                  {reviewItems.map((m) => <MemoryCard key={m.id} m={m} onAct={act} />)}
+                </div>
+              ))
+            : <div className="ml-empty">{reviewFilterActive ? '没有匹配筛选条件的待审记忆' : '审核队列是空的 ✓'}</div>}
           {reviewTotal > reviewItems.length && (
-            <div className="ml-hint">显示 {reviewItems.length} / 共 {reviewTotal} 条待审（已截断，分组计数为已加载部分）
+            <div className="ml-hint">显示 {reviewItems.length} / 共 {reviewTotal} 条待审（已截断{reviewGroup === 'kind' ? '，分组计数为已加载部分' : ''}）
               <button onClick={() => loadReview(true)}>加载更多</button></div>
           )}
         </div>
@@ -849,7 +981,7 @@ export function App({ t }) {
                 <div key={e.id} className="ml-q-row">
                   <span className="ml-q-id">#{e.id}</span>
                   <span className="ml-q-title">{e.title}</span>
-                  <span className="ml-q-meta">{KIND_LABEL[e.kind] || e.kind} · 强度{e.strength}</span>
+                  <span className="ml-q-meta">{KIND_LABEL[e.kind] || e.kind} · 强度 {Number(e.strength).toFixed(2)}</span>
                   <span className="ml-q-actions">
                     <button onClick={async () => {
                       const r = await api('/persona/exclude', { method: 'POST', body: { id: e.id } })
@@ -913,8 +1045,8 @@ export function App({ t }) {
                           <span className="ml-q-id">#{e.id}</span>
                           <span className="ml-q-title">{e.title}</span>
                           <span className="ml-q-meta">
-                            {KIND_LABEL[e.kind] || e.kind} · {SOURCE_LABEL[e.source] || e.source || '—'} · 强度{e.strength}
-                            {' · '}命中{e.hits} · 确认{e.confirmed}次{e.lastReview ? ` · 复习于 ${String(e.lastReview).slice(0, 10)}` : ''}
+                            {KIND_LABEL[e.kind] || e.kind} · {SOURCE_LABEL[e.source] || e.source || '—'} · 强度 {Number(e.strength).toFixed(2)}
+                            {' · '}命中 {e.hits} · 确认 {e.confirmed} 次{e.lastReview ? ` · 复习于 ${String(e.lastReview).slice(0, 10)}` : ''}
                           </span>
                         </div>
                       ))}
@@ -1072,98 +1204,120 @@ function ConfigForm({ cfg, onSave, onImported }) {
     </label>
   )
   return (
-    <div className="ml-pane">
-      <div className="ml-field">
-        <span>审核模式</span>
-        <select value={form.auditMode} onChange={(e) => setForm({ ...form, auditMode: e.target.value })}>
-          <option value="all">all —— 长期记忆全部进审核中心（推荐）</option>
-          <option value="none">none —— 全部免审直达</option>
-        </select>
-        <small>短期记忆永远免审（48h 生命期的草稿层）</small>
+    <div className="ml-pane ml-config">
+      <section className="ml-cfg-sec">
+        <div className="ml-sec-title"><span>审核与捕获</span><span className="ml-dim">默认设置即可满足多数场景</span></div>
+        <div className="ml-cfg-grid">
+          <label className="ml-field ml-span-2">
+            <span>审核模式</span>
+            <select value={form.auditMode} onChange={(e) => setForm({ ...form, auditMode: e.target.value })}>
+              <option value="all">all —— 长期记忆全部进审核中心（推荐）</option>
+              <option value="none">none —— 全部免审直达</option>
+            </select>
+            <small>短期记忆永远免审（48h 生命期的草稿层）</small>
+          </label>
+          {bool('autoCapture', '自动捕获', '每轮对话结束把值得记的内容写进短期记忆（本地，不出网）')}
+          {bool('distillEnabled', 'LLM 蒸馏（会出站）', '开启后每轮把最多 12,000 字对话发给你指定的模型 Provider 做压缩；默认关闭')}
+          <label className="ml-field">
+            <span>蒸馏 Provider</span>
+            <select
+              value={form.captureProvider}
+              disabled={!form.distillEnabled}
+              onChange={(e) => setForm({ ...form, captureProvider: e.target.value, captureModel: '' })}
+            >
+              <option value="">（未选择 · 不出站）</option>
+              {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <small>{providerNote || '开启蒸馏后必须选一个；未选时插件不会发出任何请求'}</small>
+          </label>
+          <label className="ml-field">
+            <span>蒸馏模型（可选）</span>
+            <select
+              value={form.captureModel}
+              disabled={!form.distillEnabled || !models.length}
+              onChange={(e) => setForm({ ...form, captureModel: e.target.value })}
+            >
+              <option value="">（用该 Provider 的默认模型）</option>
+              {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </label>
+          <div className="ml-hint ml-span-2">
+            隐私边界：自动捕获的原文只留在本地短期层，不会自动拼进系统提示；只有经你在审核中心批准的长期记忆才会被注入（免审模式下也会排除自动来源）。
+            蒸馏关闭时零出站；开启但未选 Provider 时同样不出站。
+          </div>
+        </div>
+      </section>
+      <section className="ml-cfg-sec">
+        <div className="ml-sec-title"><span>召回与遗忘</span></div>
+        <div className="ml-cfg-grid">
+          {bool('autoRecall', '自动召回注入', 'systemPrompt 注入记忆规则、待办与人格画像（仅可信记忆）')}
+          {bool('decayEnabled', '遗忘衰减', '关闭后记忆不再沉睡（不推荐，就没有「遗忘」了）')}
+          {bool('personaEnabled', '人格画像', '从长期记忆持续合成用户画像并注入会话')}
+          {num('stmTtlHours', '短期记忆生命期（小时）')}
+          {num('maxPerDay', '每日写入上限')}
+          {num('captureMinChars', '捕获最小对话字数')}
+          {num('dedupThreshold', '去重阈值 (0-1)', '与已有记忆相似度超过它就追加而不是新建')}
+          {num('recallLimit', '召回条数上限')}
+          {num('personaIntervalHours', '人格合成间隔（小时）')}
+          {bool('personaAutoSynth', 'LLM 合成人格（会出站）', '开启后按间隔把画像素材发给你下面指定的 Provider；默认关 —— 关着时只跑本地规则兜底，零出站')}
+          <label className="ml-field">
+            <span>人格 Provider</span>
+            <select
+              value={form.personaProvider}
+              disabled={!form.personaAutoSynth}
+              onChange={(e) => setForm({ ...form, personaProvider: e.target.value, personaModel: '' })}
+            >
+              <option value="">（未选择 · 只跑本地兜底）</option>
+              {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <small>{form.personaAutoSynth ? '必须选一个，否则每次合成都退回本地兜底' : '未开启 LLM 合成，此项不生效'}</small>
+          </label>
+          <label className="ml-field">
+            <span>人格模型（可选）</span>
+            <select
+              value={form.personaModel}
+              disabled={!form.personaAutoSynth || !personaModels.length}
+              onChange={(e) => setForm({ ...form, personaModel: e.target.value })}
+            >
+              <option value="">（用该 Provider 的默认模型）</option>
+              {personaModels.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </label>
+        </div>
+      </section>
+      <section className="ml-cfg-sec">
+        <div className="ml-sec-title"><span>保留与容量</span></div>
+        <div className="ml-cfg-grid">
+          <div className="ml-span-2">
+            <RetentionGrid
+              daysText={form.retentionPolicy} countsText={form.retentionCounts}
+              onChangeDays={(v) => setForm({ ...form, retentionPolicy: v })}
+              onChangeCounts={(v) => setForm({ ...form, retentionCounts: v })}
+            />
+          </div>
+          {num('maxMemories', '记忆库容量上限', '超过后从「最弱且没被用过」的开始淘汰（核心层豁免）；0 = 不限')}
+          {bool('conflictAutoResolve', '矛盾自动裁决', '夜巡时把「0 命中且强度 < 1」的矛盾一方置为沉睡（可唤醒）；默认关')}
+          {bool('vectorRecall', '本地向量语义召回', '分布论向量（本地计算、零出站）：补「换个说法、字面不沾边」的召回死角')}
+          {bool('semanticRecall', '模型扩写召回（会出站）', 'memory_recall 结果不足时用模型改写查询；需先选 Provider，默认关')}
+        </div>
+      </section>
+      <section className="ml-cfg-sec">
+        <div className="ml-sec-title"><span>导入 / 导出与维护</span></div>
+        <ImportPanel onDone={onImported} />
+        <BackupPanel />
+      </section>
+      <div className="ml-save-bar">
+        {numErr && <span className="ml-note-err">配置未保存：{numErr}</span>}
+        <div className="ml-actions">
+          <button type="button" className="ml-primary" onClick={save}>保存配置</button>
+          <button type="button" className="ml-danger" onClick={async () => {
+            if (!window.confirm('将硬删除全部记忆、人格快照、待办与审计日志，且不可恢复。确定清空？')) return
+            const r = await api('/wipe', { method: 'POST', body: { confirm: 'CLEAR' } })
+            alert(r.ok ? `已清空：记忆 ${r.removed.memories} 条 · 画像快照 ${r.removed.personas} 条` : '清空失败：' + r.error)
+            if (r.ok) onImported?.()
+          }}>清空记忆库</button>
+        </div>
       </div>
-      {bool('autoCapture', '自动捕获', '每轮对话结束把值得记的内容写进短期记忆（本地，不出网）')}
-      {bool('distillEnabled', 'LLM 蒸馏（会出站）', '开启后每轮把最多 12,000 字对话发给你指定的模型 Provider 做压缩；默认关闭')}
-      <label className="ml-field">
-        <span>蒸馏 Provider</span>
-        <select
-          value={form.captureProvider}
-          disabled={!form.distillEnabled}
-          onChange={(e) => setForm({ ...form, captureProvider: e.target.value, captureModel: '' })}
-        >
-          <option value="">（未选择 · 不出站）</option>
-          {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <small>{providerNote || '开启蒸馏后必须选一个；未选时插件不会发出任何请求'}</small>
-      </label>
-      <label className="ml-field">
-        <span>蒸馏模型（可选）</span>
-        <select
-          value={form.captureModel}
-          disabled={!form.distillEnabled || !models.length}
-          onChange={(e) => setForm({ ...form, captureModel: e.target.value })}
-        >
-          <option value="">（用该 Provider 的默认模型）</option>
-          {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
-      </label>
-      <div className="ml-hint">
-        隐私边界：自动捕获的原文只留在本地短期层，不会自动拼进系统提示；只有经你在审核中心批准的长期记忆才会被注入（免审模式下也会排除自动来源）。
-        蒸馏关闭时零出站；开启但未选 Provider 时同样不出站。
-      </div>
-      {bool('autoRecall', '自动召回注入', 'systemPrompt 注入记忆规则、待办与人格画像（仅可信记忆）')}
-      {bool('decayEnabled', '遗忘衰减', '关闭后记忆不再沉睡（不推荐，就没有「遗忘」了）')}
-      {bool('personaEnabled', '人格画像', '从长期记忆持续合成用户画像并注入会话')}
-      {num('stmTtlHours', '短期记忆生命期（小时）')}
-      {num('maxPerDay', '每日写入上限')}
-      {num('captureMinChars', '捕获最小对话字数')}
-      {num('dedupThreshold', '去重阈值 (0-1)', '与已有记忆相似度超过它就追加而不是新建')}
-      {num('recallLimit', '召回条数上限')}
-      {num('personaIntervalHours', '人格合成间隔（小时）')}
-      {bool('personaAutoSynth', 'LLM 合成人格（会出站）', '开启后按间隔把画像素材发给你下面指定的 Provider；默认关 —— 关着时只跑本地规则兜底，零出站')}
-      <label className="ml-field">
-        <span>人格 Provider</span>
-        <select
-          value={form.personaProvider}
-          disabled={!form.personaAutoSynth}
-          onChange={(e) => setForm({ ...form, personaProvider: e.target.value, personaModel: '' })}
-        >
-          <option value="">（未选择 · 只跑本地兜底）</option>
-          {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <small>{form.personaAutoSynth ? '必须选一个，否则每次合成都退回本地兜底' : '未开启 LLM 合成，此项不生效'}</small>
-      </label>
-      <label className="ml-field">
-        <span>人格模型（可选）</span>
-        <select
-          value={form.personaModel}
-          disabled={!form.personaAutoSynth || !personaModels.length}
-          onChange={(e) => setForm({ ...form, personaModel: e.target.value })}
-        >
-          <option value="">（用该 Provider 的默认模型）</option>
-          {personaModels.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
-      </label>
-      <RetentionGrid
-        daysText={form.retentionPolicy} countsText={form.retentionCounts}
-        onChangeDays={(v) => setForm({ ...form, retentionPolicy: v })}
-        onChangeCounts={(v) => setForm({ ...form, retentionCounts: v })}
-      />
-      {num('maxMemories', '记忆库容量上限', '超过后从「最弱且没被用过」的开始淘汰（核心层豁免）；0 = 不限')}
-      {bool('conflictAutoResolve', '矛盾自动裁决', '夜巡时把「0 命中且强度 < 1」的矛盾一方置为沉睡（可唤醒）；默认关')}
-      {bool('vectorRecall', '本地向量语义召回', '分布论向量（本地计算、零出站）：补「换个说法、字面不沾边」的召回死角')}
-      {bool('semanticRecall', '模型扩写召回（会出站）', 'memory_recall 结果不足时用模型改写查询；需先选 Provider，默认关')}
-      <ImportPanel onDone={onImported} />
-      <BackupPanel />
-      <div className="ml-actions">
-        <button className="ml-primary" onClick={save}>保存配置</button>
-        <button className="ml-danger" onClick={async () => {
-          if (!window.confirm('将硬删除全部记忆、人格快照、待办与审计日志，且不可恢复。确定清空？')) return
-          const r = await api('/wipe', { method: 'POST', body: { confirm: 'CLEAR' } })
-          alert(r.ok ? `已清空：记忆 ${r.removed.memories} 条 · 画像快照 ${r.removed.personas} 条` : '清空失败：' + r.error)
-          if (r.ok) onImported?.()
-        }}>清空记忆库</button>
-      </div>
-      {numErr && <div className="ml-conn-error"><span>配置未保存：{numErr}</span></div>}
     </div>
   )
 }
@@ -1318,7 +1472,7 @@ function BackupPanel() {
           <div className="ml-dim">{info.name}</div>
         </div>
       )}
-      {err && <small>{err}</small>}
+      {err && <small className="ml-note-err">{err}</small>}
 
       <div className="ml-field" style={{ marginTop: 10 }}>
         <span>自动定时备份</span>
@@ -1335,13 +1489,13 @@ function BackupPanel() {
           <button disabled={autoBusy} onClick={runAuto}>{autoBusy ? '执行中…' : '立即备份一次'}</button>
         </div>
         {autoRes && autoRes.ok && (
-          <small>
+          <small className="ml-note-ok">
             已写入 {autoRes.file}（{Math.max(1, Math.round(autoRes.bytes / 1024))}KB · 保留 {autoRes.kept} 份
             {autoRes.removed?.length ? ` · 清理旧备份 ${autoRes.removed.length} 份` : ''}）
           </small>
         )}
         {autoRes && !autoRes.ok && (
-          <small>
+          <small className="ml-note-err">
             {autoRes.skipped === 'passphrase-missing'
               ? <>已开启加密，但环境变量 <code>MEMORY_LATTICE_BACKUP_PASSPHRASE</code> 未设置 —— 本次没有写任何文件，也不会退化成明文。设好环境变量后需重启 DSH 才会生效。</>
               : <>备份未执行：{autoRes.error || autoRes.skipped || '未知原因'}</>}
@@ -1482,9 +1636,9 @@ function ImportPanel({ onDone }) {
           </div>
         </div>
       )}
-      {msg && <small>{msg}</small>}
+      {msg && <small className={/失败|错误|读不到|需要输入/.test(msg) ? 'ml-note-err' : 'ml-note-ok'}>{msg}</small>}
       <small>从本插件导出的 JSON 或别的工具的记忆 JSON 都能导入；调度状态（强度 / 间隔 / 复习次数）一起搬，导入后遗忘曲线接着走。<br />
-        「从备份目录导入」走的是备份目录里的自家备份文件 —— 把该目录指到网盘/同步盘目录，就是**单向跨机同步**的入口（另一台机器点一下导入即可）。</small>
+        「从备份目录导入」走的是备份目录里的自家备份文件 —— 把该目录指到网盘/同步盘目录，就是<b>单向跨机同步</b>的入口（另一台机器点一下导入即可）。</small>
     </div>
   )
 }
