@@ -1151,6 +1151,10 @@ console.log('\n[17] encrypted backup + incremental restore + per-kind count cap'
   // ---------- ① 加密往返 ----------
   const full = backup.buildPayload(src)
   check('全量备份载荷带格式与统计', full.payload.format === backup.BACKUP_FORMAT && full.stats.memories === 4, JSON.stringify(full.stats))
+  let badSinceBk = null
+  try { badSinceBk = backup.buildPayload(src, { since: 'not-a-date' }) } catch {}
+  check('非法 since 不崩溃且回退全量', !!badSinceBk && badSinceBk.stats.mode === 'full' && badSinceBk.stats.memories === 4,
+    JSON.stringify(badSinceBk?.stats || null))
 
   const armored = backup.encryptPayload(full.payload, 'correct horse battery')
   check('加密产物是 JSON 信封（可直接存文件）', backup.isEncryptedEnvelope(armored))
@@ -1765,6 +1769,27 @@ console.log('\n[18] review fixes')
     clientSrc.includes('const [qDraft, setQdraft]') && /setTimeout\(\(\) => \{[\s\S]*?setReviewFilter\(\(f\) => \(f\.q === q \? f : \{ \.\.\.f, q \}\)\)[\s\S]*?\}, 250\)/.test(clientSrc)
     && clientSrc.includes('const clearReview = () =>')
     && clientSrc.includes("setReviewFilter({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })"))
+
+  // 搜索 q 里的 % / _ / \ 按字面匹配，不能当 SQL 通配符把全库捞出来
+  const likeRoot = mkdtempSync(path.join(tmpdir(), 'ml-like-fix-'))
+  store.writeMemory(likeRoot, { layer: 'ltm', kind: 'knowledge', title: '进度 100% 完成', body: 'alpha', status: 'active' })
+  store.writeMemory(likeRoot, { layer: 'ltm', kind: 'knowledge', title: '进度 100 完成', body: 'beta', status: 'active' })
+  store.writeMemory(likeRoot, { layer: 'ltm', kind: 'knowledge', title: 'a_b 命名', body: 'gamma', status: 'active' })
+  store.writeMemory(likeRoot, { layer: 'ltm', kind: 'knowledge', title: 'axb 命名', body: 'delta', status: 'active' })
+  store.writeMemory(likeRoot, { layer: 'ltm', kind: 'knowledge', title: 'path x\\y', body: 'eps', status: 'active' })
+  const pctHit = store.listPage(likeRoot, { q: '100%' })
+  const underHit = store.listPage(likeRoot, { q: 'a_b' })
+  const slashHit = store.listPage(likeRoot, { q: 'x\\y' })
+  check('搜索把 % _ \\ 当字面字符匹配',
+    pctHit.total === 1 && pctHit.items[0].title.includes('100%')
+    && underHit.total === 1 && underHit.items[0].title.includes('a_b')
+    && slashHit.total === 1 && slashHit.items[0].title.includes('x\\y'),
+    JSON.stringify({ pct: pctHit.items.map((x) => x.title), under: underHit.items.map((x) => x.title), slash: slashHit.total }))
+  const listUi = clientSrc.slice(clientSrc.indexOf("tab === 'list' &&"), clientSrc.indexOf("tab === 'recycle' &&"))
+  check('记忆列表筛选支持排序/防抖/清除',
+    listUi.includes('aria-label="排序方式"') && listUi.includes('listFilterActive') && listUi.includes('clearList')
+    && clientSrc.includes('const [listQDraft, setListQDraft]')
+    && /const q = listQDraft\.trim\(\)\n      setFilter\(\(f\) => \(f\.q === q \? f : \{ \.\.\.f, q \}\)\)/.test(clientSrc))
 }
 
 // ============ 18. DSH 0.3 适配（issue #2） ============
@@ -1950,6 +1975,12 @@ console.log('\n[20] remaining defect fixes')
     clientSrc.includes('.ml-root, .ml-root *, .ml-root *::before, .ml-root *::after { box-sizing: border-box; }'))
   check('概览统计卡可点击跳转到对应列表/审核',
     clientSrc.includes('const jumpList = (patch) =>') && (clientSrc.match(/className="ml-stat ml-stat-btn"/g) || []).length >= 4)
+  check('备份下载锚点挂到 DOM 并回收',
+    clientSrc.includes('document.body.appendChild(a)') && /a\.click\(\)\n    a\.remove\(\)/.test(clientSrc))
+  check('提示与错误横幅具备无障碍状态语义',
+    /className="ml-toast" role="status"/.test(clientSrc)
+    && (clientSrc.match(/className="ml-conn-error" role="alert"/g) || []).length >= 2
+    && clientSrc.includes('.ml-hint button {'))
 
   // B4 working skip 幂等（已完成的待办也不能重复导入）
   const wRoot = mkdtempSync(path.join(tmpdir(), 'ml-wk-fix-'))
@@ -2027,6 +2058,16 @@ console.log('\n[20] remaining defect fixes')
   const badCommit = await callApi(b1Handler, '/backup/commit', { method: 'POST', body: { watermark: 'not-a-real-watermark' } })
   const goodCommit = await callApi(b1Handler, '/backup/commit', { method: 'POST', body: { watermark: prod.body.watermark } })
   check('备份确认后才推进水位', badCommit.code === 400 && goodCommit.code === 200 && backup.readWatermark(b1Root) === prod.body.watermark, JSON.stringify({ bad: badCommit.code, good: goodCommit.code, wm: backup.readWatermark(b1Root) }))
+  const monoRoot = mkdtempSync(path.join(tmpdir(), 'ml-b1-mono-'))
+  store.writeMemory(monoRoot, { layer: 'ltm', kind: 'knowledge', title: '旧水位条目', body: '正文', status: 'active' })
+  backup.writeWatermark(monoRoot, '2030-01-01 00:00:00')
+  const monoHandler = createApi({ vaultDir: () => monoRoot, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [] })
+  const monoProd = await callApi(monoHandler, '/backup', { method: 'POST', body: { full: true } })
+  const monoCommit = await callApi(monoHandler, '/backup/commit', { method: 'POST', body: { watermark: monoProd.body.watermark } })
+  check('旧备份确认不回退已前进的水位',
+    monoProd.code === 200 && monoCommit.code === 200 && monoCommit.body.unchanged === true
+    && backup.readWatermark(monoRoot) === '2030-01-01 00:00:00',
+    JSON.stringify({ prod: monoProd.body.watermark, commit: monoCommit.body, cur: backup.readWatermark(monoRoot) }))
 
   // B3 CLI 与主实现对齐（加密导出 + 带口令预览）
   const cliRoot = mkdtempSync(path.join(tmpdir(), 'ml-cli-fix-src-'))

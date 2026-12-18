@@ -91,6 +91,9 @@ const CSS = `
 .ml-empty { text-align: center; padding: 26px 10px; opacity: .55; font-size: 12px; }
 .ml-hint { font-size: 11px; opacity: .6; background: var(--dsw-alias-bg-base, #f9fafb);
   border-radius: 8px; padding: 7px 10px; }
+.ml-hint button { margin-left: 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
+  border-radius: 7px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.ml-hint button:hover { opacity: .8; }
 .ml-conn-error { font-size: 12px; color: #dc2626; background: rgba(220,38,38,.08);
   border: 1px solid rgba(220,38,38,.35); border-radius: 8px; padding: 10px 12px;
   display: flex; gap: 10px; align-items: center; justify-content: space-between; }
@@ -336,7 +339,7 @@ const reviewRangeSince = (range) => {
   if (range === '30d') return new Date(now - 30 * 86400_000).toISOString()
   return ''
 }
-const REVIEW_SORTS = [
+const LIST_SORTS = [
   ['updated_desc', '最近更新'],
   ['created_desc', '最新创建'],
   ['created_asc', '最早创建（等待最久）'],
@@ -512,7 +515,8 @@ export function App({ t }) {
   const [reviewItems, setReviewItems] = useState([])
   const [reviewTotal, setReviewTotal] = useState(0)
   const [recycleTotal, setRecycleTotal] = useState(0)
-  const [filter, setFilter] = useState({ layer: '', status: '', kind: '', q: '' })
+  const [filter, setFilter] = useState({ layer: '', status: '', kind: '', q: '', sort: 'updated_desc' })
+  const [listQDraft, setListQDraft] = useState('')
   const [reviewFilter, setReviewFilter] = useState({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })
   const [qDraft, setQdraft] = useState('')
   const [reviewGroup, setReviewGroup] = useState('kind')
@@ -620,6 +624,15 @@ export function App({ t }) {
   useEffect(() => { if (tab === 'overview') { loadOverview(); loadPatrol(); loadWorking() } }, [tab, loadOverview, loadPatrol, loadWorking])
   useEffect(() => { if (tab === 'list') loadList() }, [tab, loadList])
   useEffect(() => { if (tab === 'review') loadReview() }, [tab, loadReview])
+  // 记忆列表搜索防抖（与审核页一致）：输入停顿 250ms 才请求
+  useEffect(() => {
+    if (tab !== 'list') return
+    const t = setTimeout(() => {
+      const q = listQDraft.trim()
+      setFilter((f) => (f.q === q ? f : { ...f, q }))
+    }, 250)
+    return () => clearTimeout(t)
+  }, [listQDraft, tab])
   // 审核页搜索防抖：输入停顿 250ms 才请求，避免每敲一个字都打一次 /list
   useEffect(() => {
     if (tab !== 'review') return
@@ -667,9 +680,16 @@ export function App({ t }) {
   const pendingCount = ov?.totals?.pending ?? 0
   const recycleCount = ov?.totals?.deleted ?? 0
   const jumpList = (patch) => {
-    setFilter({ layer: '', status: '', kind: '', q: '', ...patch })
+    setListQDraft('')
+    setFilter({ layer: '', status: '', kind: '', q: '', sort: 'updated_desc', ...patch })
     setTab('list')
   }
+  const listFilterActive = !!(filter.q || filter.layer || filter.status || filter.kind || filter.sort !== 'updated_desc')
+  const clearList = () => {
+    setListQDraft('')
+    setFilter({ layer: '', status: '', kind: '', q: '', sort: 'updated_desc' })
+  }
+  const applyListQuery = () => setFilter((f) => ({ ...f, q: listQDraft.trim() }))
   const reviewFilterActive = !!(reviewFilter.q || reviewFilter.layer || reviewFilter.kind || reviewFilter.source
     || reviewFilter.range || reviewFilter.sort !== 'updated_desc')
   const clearReview = () => {
@@ -693,13 +713,13 @@ export function App({ t }) {
       </div>
 
       {!!connError && (
-        <div className="ml-conn-error">
+        <div className="ml-conn-error" role="alert">
           <span>连接记忆库失败：{connError}。这不代表记忆为空 —— 数据还在，只是面板没连上本地服务；请重启 DSH 后重试。</span>
           <button onClick={loadOverview}>重试</button>
         </div>
       )}
       {!!paneError && (
-        <div className="ml-conn-error">
+        <div className="ml-conn-error" role="alert">
           <span>当前页加载失败：{paneError}。数据还在，可重试。</span>
           <button onClick={() => {
             setPaneError('')
@@ -858,23 +878,32 @@ export function App({ t }) {
       {tab === 'list' && (
         <div className="ml-pane">
           <div className="ml-filter">
-            <input placeholder="搜索记忆…" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && loadList()} />
-            <select value={filter.layer} onChange={(e) => setFilter({ ...filter, layer: e.target.value })}>
+            <input
+              placeholder="搜索标题或正文…" aria-label="搜索记忆"
+              value={listQDraft} onChange={(e) => setListQDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') applyListQuery() }}
+            />
+            <select aria-label="按层次筛选" value={filter.layer} onChange={(e) => setFilter({ ...filter, layer: e.target.value })}>
               <option value="">全部层次</option><option value="ltm">长期</option><option value="stm">短期</option>
             </select>
-            <select value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}>
+            <select aria-label="按状态筛选" value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}>
               <option value="">全部（不含回收站）</option><option value="active">生效</option><option value="pending">待审</option>
               <option value="sleeping">沉睡</option><option value="rejected">已驳回</option>
             </select>
-            <select value={filter.kind} onChange={(e) => setFilter({ ...filter, kind: e.target.value })}>
+            <select aria-label="按类型筛选" value={filter.kind} onChange={(e) => setFilter({ ...filter, kind: e.target.value })}>
               <option value="">全部类型</option>
               {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <button onClick={() => loadList()}>查询</button>
+            <select aria-label="排序方式" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>
+              {LIST_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+            <button type="button" onClick={applyListQuery}>查询</button>
+            {listFilterActive && <button type="button" onClick={clearList}>清除筛选</button>}
+            <span className="ml-dim">{listFilterActive ? '筛选后 ' : ''}共 {itemsTotal} 条记忆</span>
           </div>
           {items.length ? items.map((m) => (
             <MemoryCard key={m.id} m={m} selectable onAct={(a, mm) => a === 'reinforce' ? onReinforce(mm) : act(a, mm)} />
-          )) : <div className="ml-empty">没有匹配的记忆</div>}
+          )) : <div className="ml-empty">{listFilterActive ? '没有匹配筛选条件的记忆' : '记忆库是空的'}</div>}
           {itemsTotal > items.length && (
             <div className="ml-hint">显示 {items.length} / 共 {itemsTotal} 条（已截断）
               <button onClick={() => loadList(true)}>加载更多</button></div>
@@ -925,7 +954,7 @@ export function App({ t }) {
               // 选时间/强度排序时自动切到平铺，避免类别分组打散全局顺序；仍可手动切回分组
               setReviewGroup(sort === 'updated_desc' ? 'kind' : 'none')
             }}>
-              {REVIEW_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+              {LIST_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
             <select aria-label="列表分组方式" value={reviewGroup} onChange={(e) => setReviewGroup(e.target.value)}>
               <option value="kind">按类别分组</option>
@@ -1118,7 +1147,7 @@ export function App({ t }) {
 
       {tab === 'config' && cfg && <ConfigForm cfg={cfg} onSave={saveCfg} onImported={() => { loadOverview(); loadList(); loadReview(); loadRecycle(); loadCfg() }} />}
 
-      {toast && <div className="ml-toast">{toast}</div>}
+      {toast && <div className="ml-toast" role="status" aria-live="polite">{toast}</div>}
     </div>
   )
 }
@@ -1437,12 +1466,15 @@ function BackupPanel() {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = name
+    // 部分浏览器要求锚点在 DOM 中才会触发下载
+    document.body.appendChild(a)
     a.click()
+    a.remove()
     setTimeout(() => URL.revokeObjectURL(a.href), 2000)
     setInfo({ ...r.stats, name })
     // 下载触发后再确认水位：产出文本本身不推进，下载失败/中断不会让这段历史漏出下次增量
     const c = await api('/backup/commit', { method: 'POST', body: { watermark: r.watermark } })
-    if (c.ok) setWatermark(r.watermark)
+    if (c.ok) setWatermark(c.watermark || r.watermark)
     else setErr('备份已生成，但水位确认失败：' + (c.error || '未知错误'))
     setPass('')
   }

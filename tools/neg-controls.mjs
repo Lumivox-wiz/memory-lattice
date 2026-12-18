@@ -152,6 +152,14 @@ const cases = [
   { name: '审核页去掉排序控件', file: 'src/client.jsx', from: '<select aria-label="排序方式" value={reviewFilter.sort} onChange={(e) => {', to: '<select aria-label="排序" value={reviewFilter.sort} onChange={(e) => {', expect: '审核页筛选支持排序/时间范围/全部来源/分组切换' },
   { name: '清除筛选不再重置排序', file: 'src/client.jsx', from: "setReviewFilter({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })", to: "setReviewFilter({ layer: '', kind: '', q: '', source: '' })", expect: '审核页搜索防抖且清除筛选重置全部条件' },
   { name: '审核搜索防抖被去掉', file: 'src/client.jsx', from: 'const q = qDraft.trim()\n      setReviewFilter((f) => (f.q === q ? f : { ...f, q }))', to: 'setReviewFilter((f) => ({ ...f, q: qDraft }))', expect: '审核页搜索防抖且清除筛选重置全部条件' },
+  // 0.2.19 追加：搜索转义 / 列表筛选 / 备份健壮性 / 无障碍
+  { name: '搜索通配符又未转义', file: 'lib/store.js', from: `    where.push("(title LIKE ? ESCAPE '\\\\' OR body LIKE ? ESCAPE '\\\\')")`, to: `    where.push('(title LIKE ? OR body LIKE ?)')`, expect: '搜索把 % _ \\ 当字面字符匹配' },
+  { name: '记忆列表排序控件被去掉', file: 'src/client.jsx', from: '<select aria-label="排序方式" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>', to: '<select aria-label="排序" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>', expect: '记忆列表筛选支持排序/防抖/清除' },
+  { name: '记忆列表搜索防抖被去掉', file: 'src/client.jsx', from: '      const q = listQDraft.trim()\n      setFilter((f) => (f.q === q ? f : { ...f, q }))', to: '      setFilter((f) => ({ ...f, q: listQDraft }))', expect: '记忆列表筛选支持排序/防抖/清除' },
+  { name: '非法 since 直接抛错', file: 'lib/backup.js', from: "    try { sinceStamp = dbStamp(since) } catch { sinceStamp = '' }", to: '    try { sinceStamp = dbStamp(since) } catch (e) { throw e }', expect: '非法 since 不崩溃且回退全量' },
+  { name: '旧备份确认又回退水位', file: 'lib/api.js', from: '        if (Number.isFinite(curMs) && Number.isFinite(wmMs) && wmMs <= curMs) {', to: '        if (false) {', expect: '旧备份确认不回退已前进的水位' },
+  { name: '备份下载不再挂载锚点', file: 'src/client.jsx', from: '    document.body.appendChild(a)\n    a.click()\n    a.remove()', to: '    a.click()', expect: '备份下载锚点挂到 DOM 并回收' },
+  { name: 'toast 去掉无障碍状态语义', file: 'src/client.jsx', from: '<div className="ml-toast" role="status" aria-live="polite">{toast}</div>', to: '<div className="ml-toast">{toast}</div>', expect: '提示与错误横幅具备无障碍状态语义' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
