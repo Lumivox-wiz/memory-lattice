@@ -822,6 +822,7 @@ export function apply(ctx, config) {
     const handler = createApi({
         vaultDir,
         sessionToken: API_SESSION_TOKEN,
+        version: versionRef,
         getSettings: settings.get,
         getLlm: () => ctx.get('llm'),
         log,

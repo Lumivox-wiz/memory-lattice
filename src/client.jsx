@@ -120,9 +120,9 @@ const CSS = `
 /* 星云版：深空底色固定（画布自己画背景），玻璃图例 */
 .ml-graph-nebula { background: #0a0f1f; border-color: rgba(120,140,220,.25); }
 .ml-graph-legend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 10px; flex-wrap: wrap;
-  align-items: center; font-size: 10px; pointer-events: none; color: #aeb8dd;
-  background: rgba(10,16,34,.55); backdrop-filter: blur(6px); padding: 4px 10px; border-radius: 8px;
-  border: 1px solid rgba(120,140,220,.18); }
+  align-items: center; font-size: 11px; pointer-events: none; color: #b8c3e8;
+  background: rgba(10,16,34,.62); backdrop-filter: blur(6px); padding: 5px 12px; border-radius: 8px;
+  border: 1px solid rgba(120,140,220,.22); }
 .ml-graph-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px;
   box-shadow: 0 0 6px currentColor; }
 .ml-node-card { position: absolute; top: 12px; right: 12px; width: min(280px, 72%);
@@ -154,6 +154,11 @@ const CSS = `
 .ml-patrol { white-space: pre-wrap; word-break: break-word; font: 11px/1.6 ui-monospace, monospace; margin: 8px 0 0;
   max-height: 320px; overflow: auto; background: var(--dsw-alias-bg-base, #f9fafb); border-radius: 8px; padding: 10px 12px;
   color: var(--dsw-alias-label-secondary, #555); }
+.ml-recycle-head { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+.ml-recycle-head .ml-hint { flex: 1 1 280px; }
+.ml-recycle-head button { flex: none; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent;
+  color: inherit; border-radius: 7px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
+.ml-recycle-head button:hover { opacity: .8; }
 .ml-working-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0;
   border-bottom: 1px dashed var(--dsw-alias-border-l1, #e5e7eb); font-size: 12px; }
 .ml-working-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
@@ -259,6 +264,27 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   font-weight: 600; border-bottom: 1px solid var(--dsw-alias-border-l1, #e5e7eb); background: var(--dsw-alias-bg-layer-1, #fff); }
 .ml-modal-head button { border: none; background: transparent; font-size: 18px; cursor: pointer; color: inherit; }
 .ml-modal-body { padding: 14px 16px; overflow: auto; }
+.ml-about-hero { display: flex; gap: 14px; align-items: flex-start; padding: 16px;
+  background: linear-gradient(135deg, var(--dsw-alias-bg-layer-1, #fff), var(--dsw-alias-bg-base, #f4f6fb));
+  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 14px; }
+.ml-about-logo { width: 44px; height: 44px; border-radius: 12px; flex: none; display: flex; align-items: center;
+  justify-content: center; font-size: 24px; background: rgba(59,130,246,.12); }
+.ml-about-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ml-about-title b { font-size: 16px; }
+.ml-about-hero p { margin: 6px 0 0; font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #4b5563); }
+.ml-about-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.ml-about-card { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
+  border-radius: 10px; padding: 12px 14px; }
+.ml-about-card b { display: block; font-size: 12.5px; margin-bottom: 4px; }
+.ml-about-card span { display: block; font-size: 11.5px; line-height: 1.6; opacity: .7; }
+.ml-about-list { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.75; color: var(--dsw-alias-label-secondary, #4b5563); }
+.ml-about-list li + li { margin-top: 4px; }
+.ml-about-path { word-break: break-all; font-family: ui-monospace, monospace; font-size: 11px; padding: 1px 5px;
+  border-radius: 5px; background: var(--dsw-alias-bg-base, #f3f4f6); }
+.ml-about-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, #6b7280); padding: 10px 14px; }
+.ml-about-meta a { color: var(--dsw-alias-accent, #2563eb); text-decoration: none; }
+.ml-about-meta a:hover { text-decoration: underline; }
 /* 弹窗内画布用绝对定位铺满 header 以下区域 —— 不依赖 vh/flex 的参与计算，不可能算矮 */
 .ml-graph-modal-bg .ml-modal-head, .ml-modal-graph .ml-modal-head { background: #0a0f1f; color: #dbe3ff; border-color: rgba(120,140,220,.25); }
 .ml-modal-graph { position: relative; width: min(1200px, 94vw); height: 86vh; background: #0a0f1f; border-color: rgba(120,140,220,.3); }
@@ -457,7 +483,7 @@ function CurveChart({ curve }) {
 }
 
 // ---------- 记忆卡片 ----------
-function MemoryCard({ m, onAct, selectable }) {
+function MemoryCard({ m, onAct, selectable, onPurge }) {
   const [open, setOpen] = useState(false)
   const kindColor = KIND_COLOR[m.kind] || '#6B7280'
   return (
@@ -483,6 +509,12 @@ function MemoryCard({ m, onAct, selectable }) {
               onAct('delete', m)
             }}>删除</button>}
             {m.status === 'deleted' && <button onClick={() => onAct('restore', m)}>恢复</button>}
+            {m.status === 'deleted' && onPurge && (
+              <button className="ml-danger" onClick={() => {
+                if (!window.confirm('彻底删除这条记忆？删除后无法恢复。')) return
+                onPurge(m)
+              }}>彻底删除</button>
+            )}
             <span className="ml-dim">#{m.id} · {LAYER_LABEL[m.layer]} · {KIND_LABEL[m.kind] || m.kind} · {SOURCE_LABEL[m.source] || m.source || '—'} · 复习 {m.review_count} 次 · 命中 {m.hits}
               {m.status === 'deleted' && m.deleted_at ? ` · 删除于 ${String(m.deleted_at).slice(0, 16).replace('T', ' ')}` : ''}
             </span>
@@ -509,6 +541,7 @@ export function App({ t }) {
   const [graphFull, setGraphFull] = useState(false)
   const [autoRotate, setAutoRotate] = useState(true)
   const [showLabels, setShowLabels] = useState(true)
+  const [graphReset, setGraphReset] = useState(0)
   const [ov, setOv] = useState(null)
   const [items, setItems] = useState([])
   const [itemsTotal, setItemsTotal] = useState(0)
@@ -529,6 +562,7 @@ export function App({ t }) {
   const [working, setWorking] = useState([])
   const [selectedNode, setSelectedNode] = useState(null)
   const [cfg, setCfg] = useState(null)
+  const [pluginInfo, setPluginInfo] = useState(null)
   const [connError, setConnError] = useState('')
   const [paneError, setPaneError] = useState('')
   const [toast, setToast] = useState('')
@@ -607,6 +641,7 @@ export function App({ t }) {
   const loadGraph = useCallback(() => api('/graph').then((d) => loadFail(d) && setGraphData(d)), [loadFail])
   const loadPersona = useCallback(() => api('/persona').then((d) => loadFail(d) && setPersona(d)), [loadFail])
   const loadCfg = useCallback(() => api('/config').then((d) => loadFail(d) && setCfg(d)), [loadFail])
+  const loadPluginInfo = useCallback(() => api('/plugin-info').then((d) => loadFail(d) && setPluginInfo(d)), [loadFail])
   const loadRecycle = useCallback((append = false) => {
     const seq = ++recycleSeq.current
     const offset = recyclePager.current.requestOffset(append)
@@ -646,6 +681,7 @@ export function App({ t }) {
   useEffect(() => { if (tab === 'persona') loadPersona() }, [tab, loadPersona])
   useEffect(() => { if (tab === 'config') loadCfg() }, [tab, loadCfg])
   useEffect(() => { if (tab === 'recycle') loadRecycle() }, [tab, loadRecycle])
+  useEffect(() => { if (tab === 'about') loadPluginInfo() }, [tab, loadPluginInfo])
 
   const act = async (action, m) => {
     if (action === 'reinforce') return onReinforce(m) // 审核中心里的强化按钮也走这里（踩过：错走 /audit 报「未知操作」）
@@ -657,6 +693,17 @@ export function App({ t }) {
     const r = await api('/reinforce', { method: 'POST', body: { id: m.id, quality: 5 } })
     say(r.ok ? `#${m.id} 已强化` : `强化失败：${r.error || '未知错误'}`)
     loadList(); loadReview(); loadOverview()
+  }
+  const purgeOne = async (m) => {
+    const r = await api('/purge', { method: 'POST', body: { id: m.id } })
+    say(r.ok ? `#${m.id} 已彻底删除` : `彻底删除失败：${r.error || '未知错误'}`)
+    loadRecycle(); loadOverview()
+  }
+  const purgeAllRecycle = async () => {
+    if (!window.confirm('彻底删除回收站里的全部记忆？此操作不可恢复。')) return
+    const r = await api('/purge', { method: 'POST', body: { all: true, confirm: 'PURGE' } })
+    say(r.ok ? `已清空回收站（${r.purged} 条）` : `清空回收站失败：${r.error || '未知错误'}`)
+    loadRecycle(); loadOverview()
   }
   const runSweep = async () => {
     const r = await api('/sweep', { method: 'POST', body: {} })
@@ -701,7 +748,7 @@ export function App({ t }) {
   const TABS = [
     ['overview', '概览'], ['list', '记忆'], ['review', `审核${pendingCount ? ` (${pendingCount})` : ''}`],
     ['persona', '人格'], ['graph', '云图'], ['config', '配置'],
-    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`],
+    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`], ['about', '关于'],
   ]
 
   return (
@@ -726,6 +773,7 @@ export function App({ t }) {
             if (tab === 'list') loadList(); else if (tab === 'review') loadReview()
             else if (tab === 'graph') loadGraph(); else if (tab === 'persona') loadPersona()
             else if (tab === 'config') loadCfg(); else if (tab === 'recycle') loadRecycle()
+            else if (tab === 'about') loadPluginInfo()
             else { loadOverview(); loadPatrol(); loadWorking() }
           }}>重试</button>
         </div>
@@ -913,9 +961,14 @@ export function App({ t }) {
 
       {tab === 'recycle' && (
         <div className="ml-pane">
-          <div className="ml-hint">回收站里的记忆还没被真正删掉 —— 点「恢复」会回到删除前的状态（沉睡过的回沉睡，否则回生效）。彻底清除目前只有配置页的「清空记忆库」。</div>
+          <div className="ml-recycle-head">
+            <div className="ml-hint">回收站里的记忆还没被真正删掉 —— 点「恢复」会回到删除前的状态（沉睡过的回沉睡，否则回生效）；点「彻底删除」或「清空回收站」才会永久移除，无法恢复。</div>
+            {(recycleItems.length > 0 || recycleTotal > 0) && (
+              <button type="button" className="ml-danger" onClick={purgeAllRecycle}>清空回收站</button>
+            )}
+          </div>
           {recycleItems.length ? recycleItems.map((m) => (
-            <MemoryCard key={m.id} m={m} onAct={act} />
+            <MemoryCard key={m.id} m={m} onAct={act} onPurge={purgeOne} />
           )) : <div className="ml-empty">回收站是空的 ✓</div>}
           {recycleTotal > recycleItems.length && (
             <div className="ml-hint">显示 {recycleItems.length} / 共 {recycleTotal} 条（已截断）
@@ -1096,11 +1149,12 @@ export function App({ t }) {
             <span className="ml-graph-tools">
               <button className={autoRotate ? 'ml-tgl-on' : ''} onClick={() => setAutoRotate(!autoRotate)}>{autoRotate ? '◉ 自转' : '○ 自转'}</button>
               <button className={showLabels ? 'ml-tgl-on' : ''} onClick={() => setShowLabels(!showLabels)}>{showLabels ? '◉ 标签' : '○ 标签'}</button>
+              <button type="button" onClick={() => setGraphReset((n) => n + 1)} title="回到默认视角与缩放（也可双击画布空白处）">重置视角</button>
               <button onClick={() => setGraphFull(true)}>放大查看</button>
             </span>
           </div>
           <div className="ml-graph-wrap ml-graph-nebula" style={{ height: 500 }} role="region" aria-label="记忆星云图（下方提供节点列表键盘入口）">
-            <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} paused={graphFull} />
+            <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} paused={graphFull} resetSignal={graphReset} />
             {selectedNode && (
               <NodeInfoCard
                 node={selectedNode}
@@ -1129,7 +1183,7 @@ export function App({ t }) {
                   <button autoFocus aria-label="关闭全屏星云" onClick={() => setGraphFull(false)}>×</button>
                 </div>
                 <div className="ml-graph-wrap ml-graph-full ml-graph-nebula">
-                  <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} />
+                  <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} resetSignal={graphReset} />
                   {selectedNode && (
                     <NodeInfoCard
                       node={selectedNode}
@@ -1146,6 +1200,49 @@ export function App({ t }) {
       )}
 
       {tab === 'config' && cfg && <ConfigForm cfg={cfg} onSave={saveCfg} onImported={() => { loadOverview(); loadList(); loadReview(); loadRecycle(); loadCfg() }} />}
+
+      {tab === 'about' && (
+        <div className="ml-pane ml-about">
+          {pluginInfo ? (
+            <>
+              <div className="ml-about-hero">
+                <div className="ml-about-logo" aria-hidden="true">🧠</div>
+                <div>
+                  <div className="ml-about-title">
+                    <b>忆枢 · Memory Lattice</b>
+                    <em className="ml-chip ml-chip-stm">{pluginInfo.version ? 'v' + pluginInfo.version : '版本未知'}</em>
+                  </div>
+                  <p>带艾宾浩斯遗忘曲线的 DSH 本地记忆插件：短期记忆会过期，长期记忆按 SM-2 复习，久不用会沉睡可复活，新记忆先过审核中心，人格画像从记忆里长出来。</p>
+                </div>
+              </div>
+              <div className="ml-about-grid">
+                <div className="ml-about-card"><b>记忆生命周期</b><span>短期 / 长期双层，艾宾浩斯衰减、SM-2 复习、沉睡与唤醒，强弱变化可在遗忘曲线中查看。</span></div>
+                <div className="ml-about-card"><b>审核与可控</b><span>长期写入先过审核中心，来源与状态可追溯；审核模式只由宿主设置同步，导入文件不能改写。</span></div>
+                <div className="ml-about-card"><b>遗忘曲线与星云</b><span>近 30 天平均强度曲线，加上可交互的 3D 记忆星云，按类别聚簇、按强度点亮。</span></div>
+                <div className="ml-about-card"><b>本地向量召回</b><span>分布论向量在本机计算，零出站补足「换个说法、字面不沾边」的检索死角。</span></div>
+                <div className="ml-about-card"><b>备份与迁移</b><span>全量 / 增量备份、口令加密、跨机同步与多格式导入预览，调度状态一起搬。</span></div>
+                <div className="ml-about-card"><b>画像与夜巡</b><span>从长期记忆持续合成人格画像，每日夜巡生成报告并提供可直接处理的队列。</span></div>
+              </div>
+              <div className="ml-panel">
+                <div className="ml-panel-head"><span>数据与隐私</span></div>
+                <ul className="ml-about-list">
+                  <li>无需账号、无遥测、默认零出站；只有显式开启蒸馏或 LLM 人格合成并选择 Provider 后，对应文本才会发给该 Provider。</li>
+                  <li>全部记忆保存在本机 SQLite 记忆库：<code className="ml-about-path">{pluginInfo.vaultDir || '（由环境变量指定）'}</code></li>
+                  <li>备份支持口令加密；口令只从环境变量读取，不写入配置、日志或导出文件。</li>
+                </ul>
+              </div>
+              <div className="ml-panel ml-about-meta">
+                <span>许可：{pluginInfo.license || 'MIT'}</span>
+                <span>作者：{pluginInfo.author || '澪梦 (Lumivox-wiz)'}</span>
+                <span>备份格式：{pluginInfo.backupFormat || 'memory-lattice-export/v3'}</span>
+                <a href={pluginInfo.repository || 'https://github.com/Lumivox-wiz/memory-lattice'} target="_blank" rel="noopener noreferrer">项目主页 ↗</a>
+              </div>
+            </>
+          ) : paneError
+            ? <div className="ml-empty">暂时读不到插件信息，请点上方「重试」。</div>
+            : <div className="ml-empty">正在读取插件信息…</div>}
+        </div>
+      )}
 
       {toast && <div className="ml-toast" role="status" aria-live="polite">{toast}</div>}
     </div>
@@ -1180,6 +1277,11 @@ function ConfigForm({ cfg, onSave, onImported }) {
     conflictAutoResolve: s.conflictAutoResolve === true,
     semanticRecall: s.semanticRecall === true,
     vectorRecall: s.vectorRecall !== false,
+    backupAuto: s.backupAuto === true,
+    backupEncrypt: s.backupEncrypt === true,
+    backupIntervalHours: String(s.backupIntervalHours ?? 24),
+    backupKeep: String(s.backupKeep ?? 7),
+    backupDir: s.backupDir || '',
   })
   const [numErr, setNumErr] = useState('')
   // 与 index.js Config schema 对齐的范围（前端先拦，不等保存 500）
@@ -1191,6 +1293,8 @@ function ConfigForm({ cfg, onSave, onImported }) {
     recallLimit: [1, 20, '召回条数上限需在 1–20 之间'],
     personaIntervalHours: [6, 168, '人格合成间隔需在 6–168 小时之间'],
     maxMemories: [0, 10000000, '容量上限需 ≥0（0 = 不限）'],
+    backupIntervalHours: [1, 720, '自动备份间隔需在 1–720 小时之间'],
+    backupKeep: [1, 120, '自动备份保留份数需在 1–120 之间'],
   }
   const save = () => {
     const patch = { ...form }
@@ -1331,9 +1435,24 @@ function ConfigForm({ cfg, onSave, onImported }) {
         </div>
       </section>
       <section className="ml-cfg-sec">
-        <div className="ml-sec-title"><span>导入 / 导出与维护</span></div>
+        <div className="ml-sec-title"><span>自动定时备份</span><span className="ml-dim">默认关闭；加密口令只从环境变量读取</span></div>
+        <div className="ml-cfg-grid">
+          {bool('backupAuto', '开启自动定时备份', '开启后按间隔把增量备份写进库内目录；默认关')}
+          {bool('backupEncrypt', '自动备份加密', '需要设置环境变量 MEMORY_LATTICE_BACKUP_PASSPHRASE；缺失时跳过且不降级为明文')}
+          {num('backupIntervalHours', '自动备份间隔（小时）')}
+          {num('backupKeep', '保留份数（1–120）')}
+          <label className="ml-field ml-span-2">
+            <span>备份目录（记忆库内相对路径）</span>
+            <input value={form.backupDir} placeholder="backups"
+              onChange={(e) => setForm({ ...form, backupDir: e.target.value })} />
+            <small>相对记忆库目录；留空使用 backups/，越界路径会自动回落到 backups/</small>
+          </label>
+        </div>
+      </section>
+      <section className="ml-cfg-sec">
+        <div className="ml-sec-title"><span>备份、导出与导入</span></div>
+        <BackupPanel cfg={cfg} />
         <ImportPanel onDone={onImported} />
-        <BackupPanel />
       </section>
       <div className="ml-save-bar">
         {numErr && <span className="ml-note-err">配置未保存：{numErr}</span>}
@@ -1428,31 +1547,37 @@ function RetentionGrid({ daysText, countsText, onChangeDays, onChangeCounts }) {
 // ---------- 备份（加密 / 增量） ----------
 // 全量适合「换机器」；增量适合「每天一次」：只带上次之后变过的条目 + 一份删除清单。
 // 口令只在 POST body 里传一次，服务端 scrypt→AES-256-GCM 加密后回文本，这里直接存文件。
-function BackupPanel() {
+function BackupPanel({ cfg }) {
   const [mode, setMode] = useState('full')
   const [pass, setPass] = useState('')
   const [busy, setBusy] = useState(false)
   const [info, setInfo] = useState(null)
   const [err, setErr] = useState('')
+  const [statusErr, setStatusErr] = useState('')
   const [watermark, setWatermark] = useState('')
   const [auto, setAuto] = useState(null)
+  const [files, setFiles] = useState([])
   const [autoBusy, setAutoBusy] = useState(false)
   const [autoRes, setAutoRes] = useState(null)
-  useEffect(() => {
-    api('/backup').then((d) => {
-      if (!d.ok) { setErr('读取备份状态失败：' + (d.error || '未知错误')); return }
-      if (d.watermark) setWatermark(d.watermark)
-      if (d.auto) setAuto(d.auto)
-    })
+  const [statusBusy, setStatusBusy] = useState(false)
+  const loadStatus = useCallback(async (manual = false) => {
+    if (manual) { setStatusBusy(true); setStatusErr('') }
+    const d = await api('/backup')
+    if (manual) setStatusBusy(false)
+    if (!d.ok) { setStatusErr('读取备份状态失败：' + (d.error || '未知错误')); return }
+    setStatusErr('')
+    setWatermark(d.watermark || '')
+    if (d.auto) setAuto(d.auto)
+    setFiles(Array.isArray(d.files) ? d.files : [])
   }, [])
-  // 自动备份的开关/间隔/保留份数是**插件配置**，在设置页里改（settings schema 已声明），
-  // 这里不重复一套表单 —— 只负责显示状态 + 手动触发一次，用来验证目录和口令配对了没有。
+  // 保存配置后 cfg 会换新对象：顺带刷新自动备份状态（开关/间隔/目录可能刚改过）
+  useEffect(() => { loadStatus() }, [loadStatus, cfg])
   const runAuto = async () => {
     setAutoBusy(true); setAutoRes(null)
     const r = await api('/backup', { method: 'POST', body: { autoRun: true } })
     setAutoBusy(false)
     setAutoRes(r)
-    if (r.ok) api('/backup').then((d) => { if (d.ok && d.watermark) setWatermark(d.watermark) })
+    if (r.ok) await loadStatus()
   }
   const run = async () => {
     if (pass && pass.length < 8) { setErr('口令至少 8 个字符'); return }
@@ -1460,8 +1585,12 @@ function BackupPanel() {
     const r = await api('/backup', { method: 'POST', body: { full: mode === 'full', passphrase: pass } })
     setBusy(false)
     if (!r.ok) { setErr(r.error || '备份失败'); return }
-    const day = new Date().toISOString().slice(0, 10)
-    const name = `memory-lattice-${mode === 'full' ? 'full' : 'delta'}-${day}${pass ? '.enc' : ''}.json`
+    // 文件名跟随服务端实际模式：选了增量但还没有水位时服务端会按全量产出
+    const actualMode = r.stats?.mode === 'incremental' ? 'delta' : 'full'
+    const now = new Date()
+    const p2 = (x) => String(x).padStart(2, '0')
+    const stamp = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}_${p2(now.getHours())}${p2(now.getMinutes())}`
+    const name = `memory-lattice-${actualMode}-${stamp}${pass ? '.enc' : ''}.json`
     const blob = new Blob([r.text], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
@@ -1478,9 +1607,10 @@ function BackupPanel() {
     else setErr('备份已生成，但水位确认失败：' + (c.error || '未知错误'))
     setPass('')
   }
+  const latestFile = files[0]
   return (
     <div className="ml-field ml-import">
-      <span>备份（加密 / 增量）</span>
+      <span>手动备份 / 导出</span>
       <div className="ml-import-row">
         <select value={mode} onChange={(e) => setMode(e.target.value)}>
           <option value="full">全量 —— 全部记忆与画像快照</option>
@@ -1492,6 +1622,7 @@ function BackupPanel() {
         />
         <button className="ml-primary" disabled={busy} onClick={run}>{busy ? '生成中…' : '生成并下载'}</button>
       </div>
+      <small>导出为 JSON 文件，可用于换机恢复或归档；填写口令后使用 AES-256-GCM 加密，恢复时需要同一口令。</small>
       {watermark && <small>上次备份水位：{watermark.replace('T', ' ').slice(0, 19)}（增量从这个时间点之后取）</small>}
       {info && (
         <div className="ml-import-preview">
@@ -1512,17 +1643,24 @@ function BackupPanel() {
           <div className="ml-dim">
             {auto.enabled
               ? `已开启 · 每 ${auto.intervalHours} 小时 · 保留 ${auto.keep} 份 · ${auto.encrypt ? '加密' : '明文'}`
-              : '已关闭 —— 开关、间隔、保留份数在「插件设置」里改'}
+              : '已关闭 —— 可在上方「自动定时备份」设置里开启'}
             {auto.lastAt ? ` · 上次 ${auto.lastAt.replace('T', ' ').slice(0, 19)}` : ''}
             <div>目录：{auto.dir}</div>
           </div>
         )}
+        {latestFile && (
+          <div className="ml-dim" title={latestFile.name}>
+            目录里有 {files.length} 份可导入备份，最新：{latestFile.name}（{Math.max(1, Math.round(latestFile.size / 1024))}KB · {new Date(latestFile.mtime).toLocaleString('zh-CN')}）
+          </div>
+        )}
         <div className="ml-import-row">
           <button disabled={autoBusy} onClick={runAuto}>{autoBusy ? '执行中…' : '立即备份一次'}</button>
+          <button type="button" disabled={statusBusy} onClick={() => loadStatus(true)}>{statusBusy ? '刷新中…' : '刷新状态'}</button>
         </div>
+        {statusErr && <small className="ml-note-err">{statusErr}</small>}
         {autoRes && autoRes.ok && (
           <small className="ml-note-ok">
-            已写入 {autoRes.file}（{Math.max(1, Math.round(autoRes.bytes / 1024))}KB · 保留 {autoRes.kept} 份
+            已写入 <span title={autoRes.file}>{String(autoRes.file || '').split(/[\\/]/).pop()}</span>（{Math.max(1, Math.round(autoRes.bytes / 1024))}KB · 保留 {autoRes.kept} 份
             {autoRes.removed?.length ? ` · 清理旧备份 ${autoRes.removed.length} 份` : ''}）
           </small>
         )}
@@ -1534,8 +1672,8 @@ function BackupPanel() {
           </small>
         )}
         <small>
-          备份写在库内目录（越界配置会被回落到 <code>backups/</code>）；开启加密时口令只从上述环境变量读取，
-          不落配置、不进日志。
+          自动备份的开关、间隔、份数、加密与目录在上方「自动定时备份」里设置；备份写在库内目录（越界路径会回落到 <code>backups/</code>）。
+          开启加密时口令只从上述环境变量读取，不落配置、不进日志。
         </small>
       </div>
 

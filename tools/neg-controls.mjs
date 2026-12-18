@@ -66,7 +66,7 @@ const cases = [
   { name: '自动召回退回全局单例（跨会话串味）', file: 'index.js', from: '    const st = stateFor(resolveSid(sid))', to: "    const st = stateFor('default')", expect: '自动召回状态按会话隔离（Map + sid，非全局单例）' },
   { name: '删除不再二次确认', file: 'src/client.jsx', from: "              if (!window.confirm('移到回收站？删除后仍可在「回收站」里恢复。')) return\n              onAct('delete', m)", to: "              onAct('delete', m)", expect: '删除前有二次确认' },
   { name: '回收站没有恢复入口', file: 'src/client.jsx', from: "            {m.status === 'deleted' && <button onClick={() => onAct('restore', m)}>恢复</button>}\n", to: "", expect: '回收站有恢复入口' },
-  { name: '回收站不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`],\n", to: "", expect: '回收站是独立选项卡' },
+  { name: '回收站不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`], ['about', '关于'],\n", to: "    ['about', '关于'],\n", expect: '回收站是独立选项卡' },
   // 从备份目录导入（跨机同步入口）
   { name: '备份目录读取不再校验文件名（路径穿越可过）', file: 'lib/backup.js', from: "  if (!BACKUP_FILE_RE.test(n)) throw new Error('备份文件名不合法')", to: "  if (false) throw new Error('备份文件名不合法')", expect: '文件名带路径分隔符被拒' },
   { name: '列目录不再只认自家文件', file: 'lib/backup.js', from: "      if (!BACKUP_FILE_RE.test(name)) continue", to: "      if (false) continue", expect: '列目录不认非自家文件' },
@@ -160,6 +160,22 @@ const cases = [
   { name: '旧备份确认又回退水位', file: 'lib/api.js', from: '        if (Number.isFinite(curMs) && Number.isFinite(wmMs) && wmMs <= curMs) {', to: '        if (false) {', expect: '旧备份确认不回退已前进的水位' },
   { name: '备份下载不再挂载锚点', file: 'src/client.jsx', from: '    document.body.appendChild(a)\n    a.click()\n    a.remove()', to: '    a.click()', expect: '备份下载锚点挂到 DOM 并回收' },
   { name: 'toast 去掉无障碍状态语义', file: 'src/client.jsx', from: '<div className="ml-toast" role="status" aria-live="polite">{toast}</div>', to: '<div className="ml-toast">{toast}</div>', expect: '提示与错误横幅具备无障碍状态语义' },
+  { name: '关于页接口被拿掉', file: 'lib/api.js', from: "      if (route === '/plugin-info') {", to: "      if (route === '/plugin-info-off') {", expect: '关于页接口返回版本与插件信息' },
+  { name: '关于页不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`], ['about', '关于'],\n", to: "    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`],\n", expect: '关于页是独立选项卡并展示版本/隐私/数据位置' },
+  // 备份 / 导出优化
+  { name: '自动备份设置表单被去掉', file: 'src/client.jsx', from: '    backupAuto: s.backupAuto === true,', to: '    backupAuto: false,', expect: '自动备份配置在面板可编辑' },
+  { name: '导出文件名不按实际模式', file: 'src/client.jsx', from: "    const actualMode = r.stats?.mode === 'incremental' ? 'delta' : 'full'", to: '    const actualMode = mode', expect: '备份导出按实际模式命名并带时间戳' },
+  { name: '自动备份后不刷新状态', file: 'src/client.jsx', from: '    if (r.ok) await loadStatus()', to: '    if (r.ok) setWatermark(r.watermark)', expect: '备份面板可刷新状态并展示目录备份文件' },
+  { name: '导入后旧备份确认仍可写水位', file: 'lib/api.js', from: "          pendingBackupWatermarks.clear()\n          log('ui', 'import'", to: "          log('ui', 'import'", expect: '导入后旧备份确认失效（水位不倒退）' },
+  // 回收站彻底删除
+  { name: '非回收站条目也能彻底删除', file: 'lib/store.js', from: "  if (row.status !== 'deleted') return { ok: false, error: '只能彻底删除回收站里的记忆，请先移到回收站' }", to: '  if (false) return { ok: false, error: \'只能彻底删除回收站里的记忆，请先移到回收站\' }', expect: '彻底删除只允许回收站条目' },
+  { name: '彻底删除不清理关联记录', file: 'lib/store.js', from: "    db.prepare('DELETE FROM review_log WHERE memory_id = ?').run(n)\n    db.prepare('DELETE FROM persona_exclusions WHERE memory_id = ?').run(n)", to: '', expect: '彻底删除移除条目并清理关联记录' },
+  { name: '清空回收站不校验确认', file: 'lib/api.js', from: "          if (String(body.confirm || '') !== 'PURGE') {", to: '          if (false) {', expect: '清空回收站只删除回收站条目且需要确认' },
+  { name: '回收站入口去掉彻底删除按钮', file: 'src/client.jsx', from: 'onPurge={purgeOne}', to: 'onPurge={null}', expect: '回收站提供彻底删除与清空入口' },
+  // 星云视觉优化
+  { name: '跨簇斥力重新参与排布', file: 'src/graph3d.jsx', from: "            if (clusterOf.get(a.kind) !== clusterOf.get(b.kind)) continue\n            let dx = a.x - b.x", to: "            if (false) continue\n            let dx = a.x - b.x", expect: '星云布局按类别分簇且跨簇斥力/拉力不参与排布' },
+  { name: '星云默认标签不再取最强节点', file: 'src/graph3d.jsx', from: "      const topLabels = new Set([...proj].sort((a, b) => (Number(b.n.strength) || 0) - (Number(a.n.strength) || 0)).slice(0, 6).map((p) => p.n.id))", to: '      const topLabels = new Set([])', expect: '星云分层云团/星幕/悬停高亮与默认标签取最强节点' },
+  { name: '重置视角按钮失效', file: 'src/client.jsx', from: 'onClick={() => setGraphReset((n) => n + 1)}', to: 'onClick={() => {}}', expect: '星云自动适配画布并可重置视角' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

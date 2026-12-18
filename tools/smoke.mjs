@@ -1949,6 +1949,20 @@ console.log('\n[20] remaining defect fixes')
     && (clientSrc.match(/role="dialog" aria-modal="true"/g) || []).length >= 2
     && (clientSrc.match(/e\.key === 'Escape'/g) || []).length >= 2
     && /键盘 \/ 无障碍入口/.test(clientSrc))
+  check('星云布局按类别分簇且跨簇斥力/拉力不参与排布',
+    (graphSrc.match(/if \(clusterOf\.get\(a\.kind\) !== clusterOf\.get\(b\.kind\)\) continue/g) || []).length === 2
+    && graphSrc.includes('ctx.quadraticCurveTo(') && graphSrc.includes('const cross = a.n.kind !== b.n.kind'))
+  check('星云分层云团/星幕/悬停高亮与默认标签取最强节点',
+    graphSrc.includes('const wisps = kinds.map((_, k) => Array.from({ length: 5 }')
+    && graphSrc.includes('length: 260') && graphSrc.includes("ctx.globalCompositeOperation = 'lighter'")
+    && graphSrc.includes('const topLabels = new Set([...proj].sort(')
+    && graphSrc.includes('canvas.style.cursor = n ? \'pointer\' : \'grab\'') && graphSrc.includes('else if (n.id === hoverId)')
+    && graphSrc.includes('const motes = kinds.map(') && graphSrc.includes('const focusKind = focusSet'))
+  check('星云自动适配画布并可重置视角',
+    graphSrc.includes('const computeFit = () => {') && graphSrc.includes('const resetView = () => {')
+    && graphSrc.includes("canvas.addEventListener('dblclick', onDblClick)")
+    && clientSrc.includes('重置视角') && clientSrc.includes('resetSignal={graphReset}')
+    && clientSrc.includes('onClick={() => setGraphReset((n) => n + 1)}'))
   check('配置页数字输入保留字符串并校验范围',
     /stmTtlHours: String\(s\.stmTtlHours \?\? 48\)/.test(clientSrc) && /const NUM_RULES = \{/.test(clientSrc)
     && /dedupThreshold: \[0\.05, 1,/.test(clientSrc) && /if \(raw === '' \|\| !Number\.isFinite\(n\) \|\| n < lo \|\| n > hi\) \{ setNumErr\(msg\); return \}/.test(clientSrc)
@@ -1981,6 +1995,69 @@ console.log('\n[20] remaining defect fixes')
     /className="ml-toast" role="status"/.test(clientSrc)
     && (clientSrc.match(/className="ml-conn-error" role="alert"/g) || []).length >= 2
     && clientSrc.includes('.ml-hint button {'))
+  const aboutRoot = mkdtempSync(path.join(tmpdir(), 'ml-about-info-'))
+  const aboutHandler = createApi({ vaultDir: () => aboutRoot, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [], version: '9.9.9' })
+  const aboutApi = await callApi(aboutHandler, '/plugin-info')
+  check('关于页接口返回版本与插件信息',
+    aboutApi.code === 200 && aboutApi.body.ok && aboutApi.body.version === '9.9.9' && aboutApi.body.license === 'MIT'
+    && aboutApi.body.vaultDir === aboutRoot && /github\.com\/Lumivox-wiz\/memory-lattice/.test(aboutApi.body.repository || ''),
+    JSON.stringify(aboutApi.body))
+  check('关于页是独立选项卡并展示版本/隐私/数据位置',
+    /'about', '关于'/.test(clientSrc) && clientSrc.includes("tab === 'about' &&")
+    && clientSrc.includes('loadPluginInfo') && clientSrc.includes('数据与隐私') && clientSrc.includes('pluginInfo.vaultDir'))
+  check('自动备份配置在面板可编辑',
+    clientSrc.includes('backupAuto: s.backupAuto === true') && clientSrc.includes("bool('backupAuto'")
+    && clientSrc.includes("num('backupIntervalHours'") && clientSrc.includes("num('backupKeep'")
+    && clientSrc.includes("backupDir: s.backupDir || ''") && clientSrc.includes('backupIntervalHours: [1, 720,')
+    && clientSrc.includes('backupKeep: [1, 120,') && clientSrc.includes('<BackupPanel cfg={cfg} />'))
+  check('备份导出按实际模式命名并带时间戳',
+    clientSrc.includes("const actualMode = r.stats?.mode === 'incremental' ? 'delta' : 'full'")
+    && clientSrc.includes('const stamp = `${now.getFullYear()}')
+    && clientSrc.includes('memory-lattice-${actualMode}-${stamp}'))
+  check('备份面板可刷新状态并展示目录备份文件',
+    clientSrc.includes('const loadStatus = useCallback(async (manual = false) =>')
+    && clientSrc.includes('useEffect(() => { loadStatus() }, [loadStatus, cfg])')
+    && clientSrc.includes('if (r.ok) await loadStatus()') && clientSrc.includes('const latestFile = files[0]')
+    && clientSrc.includes('刷新状态'))
+  // 导入会清掉备份水位：旧页面待确认的手动备份水位必须一起作废，否则确认后水位倒退
+  const invRoot = mkdtempSync(path.join(tmpdir(), 'ml-pending-inv-'))
+  store.writeMemory(invRoot, { layer: 'ltm', kind: 'knowledge', title: '待确认失效条目', body: '正文', status: 'active' })
+  const invHandler = createApi({ vaultDir: () => invRoot, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [] })
+  const invProd = await callApi(invHandler, '/backup', { method: 'POST', body: { full: true } })
+  const invPayload = { format: 'memory-lattice-export/v3', libraryId: 'lib-inv', memories: [{ title: '导入条目', body: '导入正文', kind: 'knowledge', layer: 'ltm', status: 'active' }] }
+  const invRun = await callApi(invHandler, '/import', { method: 'POST', body: { payload: JSON.stringify(invPayload), mode: 'skip' } })
+  const invCommit = await callApi(invHandler, '/backup/commit', { method: 'POST', body: { watermark: invProd.body.watermark } })
+  check('导入后旧备份确认失效（水位不倒退）',
+    invProd.code === 200 && invRun.code === 200 && invCommit.code === 400 && backup.readWatermark(invRoot) === '',
+    JSON.stringify({ prod: invProd.code, imp: invRun.code, commit: invCommit.code, cur: backup.readWatermark(invRoot) }))
+  // 回收站彻底删除
+  const pgRoot = mkdtempSync(path.join(tmpdir(), 'ml-purge-fix-'))
+  const pgA = store.writeMemory(pgRoot, { layer: 'ltm', kind: 'knowledge', title: '保留条目', body: '保留正文', status: 'active' })
+  const pgB = store.writeMemory(pgRoot, { layer: 'ltm', kind: 'knowledge', title: '待彻底删除条目', body: '删除正文', status: 'active' })
+  store.audit.delete(pgRoot, pgB.id)
+  getDb(pgRoot).prepare('INSERT OR IGNORE INTO persona_exclusions (memory_id) VALUES (?)').run(pgB.id)
+  const pgReject = store.purgeDeleted(pgRoot, pgA.id)
+  check('彻底删除只允许回收站条目',
+    pgReject.ok === false && store.getOne(pgRoot, pgA.id)?.status === 'active', JSON.stringify(pgReject))
+  const pgOk = store.purgeDeleted(pgRoot, pgB.id)
+  const pgLogs = Number(getDb(pgRoot).prepare('SELECT COUNT(*) n FROM review_log WHERE memory_id = ?').get(pgB.id).n)
+  const pgEx = Number(getDb(pgRoot).prepare('SELECT COUNT(*) n FROM persona_exclusions WHERE memory_id = ?').get(pgB.id).n)
+  check('彻底删除移除条目并清理关联记录',
+    pgOk.ok && !store.getOne(pgRoot, pgB.id) && pgLogs === 0 && pgEx === 0 && !!store.getOne(pgRoot, pgA.id),
+    JSON.stringify({ pgOk, pgLogs, pgEx }))
+  const pgApi = createApi({ vaultDir: () => pgRoot, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [] })
+  const pgC = store.writeMemory(pgRoot, { layer: 'ltm', kind: 'knowledge', title: '清空回收站条目', body: '正文', status: 'active' })
+  store.audit.delete(pgRoot, pgC.id)
+  const pgNoConfirm = await callApi(pgApi, '/purge', { method: 'POST', body: { all: true } })
+  const pgAfterNoConfirm = store.getOne(pgRoot, pgC.id)
+  const pgConfirm = await callApi(pgApi, '/purge', { method: 'POST', body: { all: true, confirm: 'PURGE' } })
+  check('清空回收站只删除回收站条目且需要确认',
+    pgNoConfirm.code === 400 && pgAfterNoConfirm?.status === 'deleted'
+    && pgConfirm.code === 200 && pgConfirm.body.purged === 1 && !store.getOne(pgRoot, pgC.id) && !!store.getOne(pgRoot, pgA.id),
+    JSON.stringify({ noConfirm: pgNoConfirm.code, confirm: pgConfirm.code, purged: pgConfirm.body.purged, active: !!store.getOne(pgRoot, pgA.id) }))
+  check('回收站提供彻底删除与清空入口',
+    clientSrc.includes('onPurge={purgeOne}') && clientSrc.includes('彻底删除这条记忆？') && clientSrc.includes('清空回收站')
+    && clientSrc.includes("api('/purge'") && clientSrc.includes("confirm: 'PURGE'") && clientSrc.includes('className="ml-recycle-head"'))
 
   // B4 working skip 幂等（已完成的待办也不能重复导入）
   const wRoot = mkdtempSync(path.join(tmpdir(), 'ml-wk-fix-'))

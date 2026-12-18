@@ -7,9 +7,20 @@ const now = Date.now()
 const iso = (d) => new Date(now - d * 86400_000).toISOString()
 const TAGS = ['dsh', '记忆', 'Hermes', 'QQ', '游戏', '网络']
 const KINDS = ['knowledge', 'decision', 'mistake', 'preference', 'goal', 'trait', 'event', 'fact']
+const TITLES = [
+  '短期记忆默认 48 小时过期', 'LTM 写入必须先过审核', '插件热重载要重启 DSH', '打包必须导出 ./client',
+  '记忆库放本机别放同步盘', '会话令牌只存内存不落盘', '自动备份口令只读环境变量', '增量备份带对端删除清单',
+  '导入后旧备份水位要作废', '备份水位只在文件落地后推进', '回收站只允许恢复或彻底删除', '彻底删除要清理关联记录',
+  '遗忘曲线按最大强度定标', '短期记忆亮度比长期暗一档', '强度越高星球越大越亮', '云图按类别分簇并自动适配画布',
+  '聚焦节点时高亮所属类别云团', '节点标题按矩形避让防重叠', '审核页支持时间范围与排序', '非默认排序自动切平铺视图',
+  '列表搜索对 % 和 _ 做转义', '向量召回只做候选不替代 BM25', '人格画像从长期记忆低频合成', '人格快照保留证据链可回看',
+  '否定项不进入下版人格画像', '配置改动需保存后重启宿主', '夜巡报告幂等锁防重复生成', '未归类队列补标签后可进云图',
+  '查询词至少一项承担主信号', '自动注入只计命中不强化', '已很强且短时重复命中会折扣', '软删除不是终态可回到原状',
+  '本地优先零出站零遥测', '审核模式只由宿主单向镜像',
+]
 const nodes = Array.from({ length: 34 }, (_, i) => ({
   id: i + 1, layer: i % 9 === 0 ? 'stm' : 'ltm', kind: KINDS[i % KINDS.length],
-  label: `测试记忆条目 ${i + 1}`, strength: 0.4 + (i % 7) * 0.6,
+  label: TITLES[i], strength: 0.4 + (i % 7) * 0.6,
   tags: [TAGS[i % TAGS.length], TAGS[(i + 2) % TAGS.length]],
 }))
 const edges = []
@@ -48,7 +59,14 @@ window.fetch = async (url, opts) => {
   if (path.includes('/persona')) return json({ ok: true, current: null, timeline: [] })
   if (path.includes('/backup')) {
     if ((opts && opts.method) === 'POST') return json({ ok: true, stats: { mode: 'incremental', memories: 7, personas: 1, deletions: 2, bytes: 18432, encrypted: true, watermark: '2026-11-02 12:00:00' }, text: '{"format":"memory-lattice-export/v2"}' })
-    return json({ ok: true, watermark: '2026-11-01 18:00:00', format: 'memory-lattice-export/v2' })
+    return json({
+      ok: true, watermark: '2026-11-01 18:00:00', format: 'memory-lattice-export/v2',
+      auto: { enabled: false, intervalHours: 24, keep: 7, encrypt: false, dir: 'C:/Users/demo/.dsh/memory/backups', lastAt: null },
+      files: [
+        { name: 'memory-lattice-backup-2026-11-02T02-00-00Z.json', size: 18432, mtime: '2026-11-02T02:00:00.000Z' },
+        { name: 'memory-lattice-backup-2026-11-01T02-00-00Z.json', size: 17620, mtime: '2026-11-01T02:00:00.000Z' },
+      ],
+    })
   }
   if (path.includes('/retention')) return json({ ok: true, kinds: [
     { kind: 'knowledge', core: false, days: 365, max: 5000 }, { kind: 'decision', core: false, days: null, max: null },

@@ -65,7 +65,7 @@ console.log('diag:', m ? m[1].replace(/&quot;/g, '"') : '(no diag found)')
 // 概览页截图（不点击，停在 overview）
 const out2 = join(ROOT, 'tools', 'preview-overview.png')
 execFileSync(edge, [
-  '--headless=new', `--screenshot=${out2}`, '--window-size=1080,900',
+  '--headless=new', `--screenshot=${out2}`, '--window-size=1080,800',
   '--virtual-time-budget=3000', '--disable-gpu',
   'file:///' + join(ROOT, 'tools', 'preview-graph.html').replace(/\\/g, '/') + '#overview',
 ], { stdio: 'pipe', timeout: 30000 })
