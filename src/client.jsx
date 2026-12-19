@@ -14,181 +14,402 @@ const PLUGIN_ID = 'memory-lattice'
 const API = '/memory-lattice/api'
 
 const CSS = `
-.ml-root { color: var(--dsw-alias-label-primary, #1f2937); font-size: 13px; }
+.ml-root, .ml-modal-mask, .ml-footer-btn, .ml-sidebar-btn {
+  --ml-bg: var(--dsw-alias-bg-base, #f6f7f9);
+  --ml-surface: var(--dsw-alias-bg-layer-1, #ffffff);
+  --ml-surface-subtle: color-mix(in srgb, var(--ml-surface) 78%, var(--ml-bg));
+  --ml-surface-hover: color-mix(in srgb, var(--ml-surface) 86%, var(--ml-accent));
+  --ml-border: var(--dsw-alias-border-l1, #e2e5ea);
+  --ml-border-strong: var(--dsw-alias-border-l2, #cbd2dc);
+  --ml-text: var(--dsw-alias-label-primary, #1f2937);
+  --ml-text-2: var(--dsw-alias-label-secondary, #5b6472);
+  --ml-accent: var(--dsw-alias-accent, #2563eb);
+  --ml-accent-fill: color-mix(in srgb, var(--ml-accent) 60%, #0b1b33);
+  --ml-accent-text: color-mix(in srgb, var(--ml-accent) 78%, var(--ml-text));
+  --ml-accent-soft: color-mix(in srgb, var(--ml-accent) 11%, transparent);
+  --ml-accent-soft-strong: color-mix(in srgb, var(--ml-accent) 18%, transparent);
+  --ml-ok: color-mix(in srgb, var(--ml-text) 42%, #15803d);
+  --ml-ok-soft: color-mix(in srgb, var(--ml-ok) 13%, transparent);
+  --ml-warn: color-mix(in srgb, var(--ml-text) 45%, #b45309);
+  --ml-warn-soft: color-mix(in srgb, var(--ml-warn) 15%, transparent);
+  --ml-danger: color-mix(in srgb, var(--ml-text) 38%, #b91c1c);
+  --ml-danger-soft: color-mix(in srgb, var(--ml-danger) 11%, transparent);
+  --ml-info: color-mix(in srgb, var(--ml-text) 40%, #0369a1);
+  --ml-info-soft: color-mix(in srgb, var(--ml-info) 13%, transparent);
+  --ml-shadow-sm: 0 1px 2px rgba(15,23,42,.05);
+  --ml-shadow-md: 0 4px 12px rgba(15,23,42,.08);
+  --ml-radius-sm: 6px;
+  --ml-radius-md: 8px;
+  --ml-radius-lg: 10px;
+  --ml-radius-pill: 999px;
+}
+@media (prefers-color-scheme: dark) {
+  .ml-root, .ml-modal-mask, .ml-footer-btn, .ml-sidebar-btn {
+    --ml-bg: var(--dsw-alias-bg-base, #0f141c);
+    --ml-surface: var(--dsw-alias-bg-layer-1, #161d28);
+    --ml-border: var(--dsw-alias-border-l1, #2b3543);
+    --ml-border-strong: var(--dsw-alias-border-l2, #3c485b);
+    --ml-text: var(--dsw-alias-label-primary, #eef2f8);
+    --ml-text-2: var(--dsw-alias-label-secondary, #a8b4c6);
+    --ml-accent: var(--dsw-alias-accent, #6ea8ff);
+  }
+}
+.ml-root { color: var(--ml-text); font-size: 13px; line-height: 1.5; }
 .ml-root, .ml-root *, .ml-root *::before, .ml-root *::after { box-sizing: border-box; }
-.ml-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 12px; }
-.ml-tab { border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
-  border-radius: 8px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
-.ml-tab.ml-on { background: var(--dsw-alias-accent, #2563eb) !important; color: #fff !important; border-color: transparent; }
-.ml-pane { display: flex; flex-direction: column; gap: 10px; }
-.ml-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
-.ml-stat { text-align: center; background: linear-gradient(145deg, var(--dsw-alias-bg-layer-1, #fff), var(--dsw-alias-bg-base, #f4f6fb));
-  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 12px; padding: 10px 4px;
-  font: inherit; color: inherit; transition: transform .15s ease, box-shadow .15s ease; }
+.ml-modal-mask, .ml-modal-mask *, .ml-footer-btn, .ml-sidebar-btn { box-sizing: border-box; }
+.ml-root button, .ml-root input, .ml-root select, .ml-root textarea, .ml-modal-mask button { font-family: inherit; }
+.ml-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.ml-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; background: transparent;
+  color: var(--ml-text-2); border-radius: var(--ml-radius-md); padding: 6px 11px; font-size: 12.5px; font-weight: 500;
+  line-height: 1.4; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+.ml-tab:hover { background: var(--ml-surface-subtle); color: var(--ml-text); }
+.ml-tab.ml-on { background: var(--ml-accent-soft) !important; color: var(--ml-text) !important;
+  border-color: color-mix(in srgb, var(--ml-accent) 32%, var(--ml-border)) !important; font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--ml-accent); }
+.ml-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px;
+  padding: 0 5px; border-radius: var(--ml-radius-pill); font-size: 11px; font-weight: 600; line-height: 1;
+  background: var(--ml-surface-subtle); color: var(--ml-text-2); font-variant-numeric: tabular-nums; }
+.ml-tab.ml-on .ml-tab-count { background: var(--ml-accent-fill); color: #fff; }
+.ml-pane { display: flex; flex-direction: column; gap: 12px; }
+.ml-page-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ml-page-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.ml-page-title b { font-size: 15px; font-weight: 600; color: var(--ml-text); }
+.ml-page-sub { font-size: 11.5px; line-height: 1.5; color: var(--ml-text-2); }
+.ml-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.ml-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  background: var(--ml-surface); border: 1px solid var(--ml-border); border-radius: var(--ml-radius-lg);
+  padding: 12px 14px; min-height: 94px; font: inherit; color: inherit; box-shadow: var(--ml-shadow-sm);
+  transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease, transform .15s ease; }
 .ml-stat-btn { cursor: pointer; }
-.ml-stat-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(30,50,120,.1);
-  border-color: var(--dsw-alias-accent, #2563eb); }
-.ml-stat-btn:focus-visible { outline: 2px solid var(--dsw-alias-accent, #2563eb); outline-offset: 2px; }
-.ml-stat b { display: block; font-size: 20px; line-height: 1.3; }
-.ml-stat span { font-size: 11px; opacity: .65; }
-.ml-panel { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
-  border-radius: 10px; padding: 12px 14px; }
+.ml-stat-btn:hover { transform: translateY(-1px); box-shadow: var(--ml-shadow-md); border-color: var(--ml-accent); background: var(--ml-surface-hover); }
+.ml-stat-btn:active { transform: translateY(0); }
+.ml-stat-btn:hover .ml-stat-meta { color: var(--ml-accent-text); }
+.ml-stat-btn:hover .ml-stat-meta i { transform: translateX(2px); }
+.ml-stat-static { background: var(--ml-surface-subtle); box-shadow: none; }
+.ml-stat-label { font-size: 12px; font-weight: 500; color: var(--ml-text-2); }
+.ml-stat b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--ml-text); }
+.ml-stat-meta { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 11.5px; color: var(--ml-text-2); }
+.ml-stat-meta i { font-style: normal; transition: transform .15s ease; }
+.ml-strength { display: flex; flex-direction: column; gap: 10px; }
+.ml-strength-bar { display: flex; width: 100%; height: 12px; border-radius: var(--ml-radius-pill); overflow: hidden;
+  background: var(--ml-surface-subtle); border: 1px solid var(--ml-border); }
+.ml-strength-bar > span { display: block; height: 100%; min-width: 0; }
+.ml-strength-bar .ml-strength-empty { width: 100%; }
+.ml-strength-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.ml-strength-item { display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; min-width: 0;
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); background: var(--ml-surface-subtle); }
+.ml-strength-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--ml-text); }
+.ml-strength-name i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.ml-strength-name em { font-style: normal; color: var(--ml-text-2); font-size: 11px; white-space: nowrap; }
+.ml-strength-item b { margin-left: auto; font-size: 15px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.ml-strength-pct { min-width: 34px; text-align: right; font-size: 11.5px; color: var(--ml-text-2); font-variant-numeric: tabular-nums; }
+.ml-panel { background: var(--ml-surface); border: 1px solid var(--ml-border); border-radius: var(--ml-radius-lg); padding: 12px 14px; }
 .ml-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-weight: 600; }
-.ml-bars { display: flex; flex-direction: column; gap: 6px; }
-.ml-bar-row { display: grid; grid-template-columns: 84px 1fr 32px; align-items: center; gap: 8px; font-size: 12px; }
-.ml-bar { height: 12px; background: var(--dsw-alias-bg-base, #f3f4f6); border-radius: 6px; overflow: hidden; }
-.ml-bar i { display: block; height: 100%; border-radius: 6px; transition: width .3s; }
-.ml-curve { display: block; width: 100%; max-width: 640px; height: auto; }
-.ml-curve-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; margin: 2px 0 4px;
-  color: var(--dsw-alias-label-secondary, #6b7280); }
+.ml-bars { display: flex; flex-direction: column; gap: 8px; }
+.ml-bar-row { display: grid; grid-template-columns: 90px 1fr 36px; align-items: center; gap: 8px; font-size: 12.5px; }
+.ml-bar { height: 10px; background: var(--ml-surface-subtle); border-radius: var(--ml-radius-pill); overflow: hidden; }
+.ml-bar i { display: block; height: 100%; border-radius: var(--ml-radius-pill); transition: width .3s; }
+.ml-curve-wrap { width: 100%; }
+.ml-curve { display: block; width: 100%; max-width: 720px; height: auto; }
+.ml-curve-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 11.5px; margin: 0 0 8px; color: var(--ml-text-2); }
 .ml-curve-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.ml-curve-legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--dsw-alias-accent, #2563eb); }
-.ml-curve-legend i.ml-theory { border-top: 1.5px dashed #9ca3af; }
-.ml-filter { display: flex; gap: 6px; flex-wrap: wrap; }
+.ml-curve-legend i { display: inline-block; width: 20px; height: 0; border-top: 2px solid var(--ml-accent); }
+.ml-curve-legend i.ml-theory { border-top: 1.5px dashed var(--ml-border-strong); }
+.ml-curve-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: 170px; padding: 24px 16px; text-align: center; color: var(--ml-text-2);
+  background: var(--ml-surface-subtle); border: 1px dashed var(--ml-border-strong); border-radius: var(--ml-radius-md); }
+.ml-curve-empty b { color: var(--ml-text); font-size: 13px; }
+.ml-curve-empty span { font-size: 12px; line-height: 1.55; max-width: 360px; }
+.ml-overview-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 12px; align-items: stretch; }
+.ml-overview-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ml-overview-left .ml-curve-panel, .ml-overview-right .ml-working-panel { flex: 1; }
+.ml-panel-sub { font-weight: 400; font-size: 11.5px; color: var(--ml-text-2); }
+.ml-panel-head > .ml-panel-sub { margin-left: auto; }
+.ml-overview-subsection { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ml-border); }
+.ml-subhead { margin-bottom: 8px; }
+.ml-empty-compact { padding: 14px 10px; }
+.ml-filter { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ml-filter input[type=text], .ml-filter input:not([type]) { flex: 1; min-width: 140px; padding: 6px 10px;
-  border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
-  background: var(--dsw-alias-bg-base, #f9fafb); color: inherit; font-size: 12px; }
-.ml-filter select { padding: 5px 6px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
-  background: var(--dsw-alias-bg-base, #f9fafb); color: inherit; font-size: 12px; }
-.ml-card { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
-  border-radius: 10px; padding: 8px 12px; transition: border-color .15s, box-shadow .15s; }
-.ml-card:hover { border-color: var(--dsw-alias-accent, #2563eb); box-shadow: 0 3px 14px rgba(30,50,120,.08); }
-.ml-card[data-status=pending] { border-left: 3px solid #F59E0B; }
-.ml-card[data-status=sleeping] { border-left: 3px solid #6B7280; }
+  border-radius: var(--ml-radius-md); border: 1px solid var(--ml-border-strong);
+  background: var(--ml-bg); color: var(--ml-text); font-size: 12.5px; line-height: 1.45; }
+.ml-filter select { padding: 6px 8px; border-radius: var(--ml-radius-md); border: 1px solid var(--ml-border-strong);
+  background: var(--ml-bg); color: var(--ml-text); font-size: 12.5px; line-height: 1.45; }
+.ml-root input:focus-visible, .ml-root select:focus-visible, .ml-root textarea:focus-visible {
+  outline: 2px solid var(--ml-accent); outline-offset: 1px; border-color: var(--ml-accent); }
+.ml-card { background: var(--ml-surface); border: 1px solid var(--ml-border);
+  border-radius: var(--ml-radius-lg); padding: 10px 12px; transition: border-color .15s ease, box-shadow .15s ease; }
+.ml-card:hover { border-color: color-mix(in srgb, var(--ml-accent) 45%, var(--ml-border)); box-shadow: var(--ml-shadow-sm); }
+.ml-card[data-open="1"] { border-color: var(--ml-border-strong); box-shadow: var(--ml-shadow-sm); }
+.ml-card[data-open="1"]:hover { border-color: var(--ml-accent); }
+.ml-card[data-status=pending] { border-left: 3px solid var(--ml-warn); }
+.ml-card[data-status=sleeping] { border-left: 3px solid var(--ml-text-2); }
 .ml-card[data-status=sleeping] .ml-card-title { opacity: .65; }
-.ml-card[data-status=rejected] { border-left: 3px solid #9CA3AF; }
+.ml-card[data-status=rejected] { border-left: 3px solid var(--ml-text-2); }
 .ml-card[data-status=rejected] .ml-card-title { opacity: .55; }
-.ml-card[data-status=deleted] { border-left: 3px solid #9CA3AF; }
+.ml-card[data-status=deleted] { border-left: 3px solid var(--ml-text-2); }
 .ml-card[data-status=deleted] .ml-card-title { opacity: .6; }
-.ml-card-head { display: flex; align-items: center; gap: 8px; cursor: pointer; width: 100%; border: none; background: transparent;
-  color: inherit; font: inherit; padding: 0; text-align: left; }
-.ml-card-head:focus-visible, .ml-snap:focus-visible { outline: 2px solid var(--dsw-alias-accent, #2563eb); outline-offset: 2px; }
-.ml-card-title { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ml-card-head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ml-card-head { display: flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; min-width: 0; border: none; background: transparent;
+  color: inherit; font: inherit; padding: 0; text-align: left; border-radius: var(--ml-radius-sm); }
+.ml-card-caret { flex: none; width: 14px; text-align: center; font-size: 11px; line-height: 1; opacity: .65; color: var(--ml-text-2);
+  transform: rotate(0deg); transition: transform .15s ease, opacity .15s ease; }
+.ml-card-caret.ml-open { transform: rotate(90deg); opacity: 1; color: var(--ml-accent); }
+.ml-card-quick { display: flex; align-items: center; gap: 6px; flex: none; }
+.ml-card-title { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-kind-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .ml-kind-group { display: flex; flex-direction: column; gap: 8px; }
-.ml-kind-group-head { display: flex; align-items: center; gap: 8px; padding-bottom: 6px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1, #e5e7eb); font-size: 12px;
-  color: var(--dsw-alias-label-secondary, #6b7280); }
-.ml-kind-group-head b { font-size: 13px; color: var(--dsw-alias-label-primary, #111827); }
-.ml-card-meta { display: flex; gap: 4px; flex: none; }
-.ml-chip { font-size: 10px; font-style: normal; padding: 1px 7px; border-radius: 999px;
-  background: rgba(127,127,127,.14); color: var(--dsw-alias-label-secondary, #555); }
-.ml-chip-stm { background: rgba(6,182,212,.15); color: #0891b2; }
-.ml-chip-pending { background: rgba(245,158,11,.18); color: #b45309; }
-.ml-chip-sleeping { background: rgba(107,114,128,.18); }
-.ml-card-body { margin-top: 8px; border-top: 1px dashed var(--dsw-alias-border-l1, #e5e7eb); padding-top: 8px; }
-.ml-body { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 12px; margin: 0 0 6px;
+.ml-kind-group-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; margin: 0;
+  border: none; border-bottom: 1px solid var(--ml-border); border-radius: var(--ml-radius-md) var(--ml-radius-md) 0 0;
+  background: transparent; font: inherit; font-size: 12.5px; color: var(--ml-text-2); text-align: left; cursor: pointer;
+  transition: background-color .15s ease; }
+.ml-kind-group-head:hover { background: var(--ml-surface-subtle); }
+.ml-kind-group-head b { font-size: 13px; color: var(--ml-text); }
+.ml-kind-group-flat { cursor: default; }
+.ml-kind-group-flat:hover { background: transparent; }
+.ml-kind-caret { flex: none; width: 12px; text-align: center; font-size: 11px; line-height: 1; opacity: .65; color: var(--ml-text-2);
+  transform: rotate(90deg); transition: transform .15s ease, opacity .15s ease; }
+.ml-kind-caret.ml-collapsed { transform: rotate(0deg); }
+.ml-kind-count { margin-left: auto; color: var(--ml-text-2); font-size: 11.5px; white-space: nowrap; }
+.ml-card-meta { display: flex; gap: 4px; flex: none; flex-wrap: wrap; align-items: center; }
+.ml-card-main { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.ml-card-main .ml-card-title { flex: none; }
+.ml-chip.ml-chip-kind { background: var(--ml-surface-subtle); color: var(--ml-text-2); }
+.ml-chip-str { font-variant-numeric: tabular-nums; }
+.ml-chip.ml-str-high { background: var(--ml-ok-soft); color: var(--ml-ok); }
+.ml-chip.ml-str-mid { background: var(--ml-warn-soft); color: var(--ml-warn); }
+.ml-chip.ml-str-low { background: var(--ml-danger-soft); color: color-mix(in srgb, var(--ml-danger) 52%, var(--ml-text)); }
+.ml-chip { font-size: 11px; font-style: normal; line-height: 1.35; padding: 2px 8px; border-radius: var(--ml-radius-pill);
+  background: var(--ml-surface-subtle); color: var(--ml-text-2); }
+.ml-chip-stm { background: var(--ml-info-soft); color: var(--ml-info); }
+.ml-chip-pending { background: var(--ml-warn-soft); color: var(--ml-warn); }
+.ml-chip-sleeping { background: var(--ml-surface-subtle); color: var(--ml-text-2); }
+.ml-chip-rejected, .ml-chip-deleted { background: var(--ml-surface-subtle); color: var(--ml-text-2); }
+.ml-card-body { margin-top: 10px; border-top: 1px solid var(--ml-border); padding-top: 10px; }
+.ml-card[data-open="1"] .ml-card-title { font-weight: 600; }
+.ml-card-foot { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 10px; padding-top: 8px;
+  border-top: 1px solid var(--ml-border); color: var(--ml-text-2); font-size: 11.5px; line-height: 1.5; }
+.ml-list-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 10px; align-items: start; }
+.ml-list-grid .ml-card[data-open="1"] { grid-column: 1 / -1; border-color: color-mix(in srgb, var(--ml-accent) 35%, var(--ml-border)); box-shadow: var(--ml-shadow-md); }
+.ml-list-grid .ml-card[data-open="1"] .ml-body { max-height: 300px; }
+.ml-list-toolbar { display: grid; grid-template-columns: minmax(200px, 1.1fr) minmax(0, 2fr) auto; gap: 8px; align-items: center; }
+.ml-list-search { display: flex; min-width: 0; }
+.ml-list-search input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: var(--ml-radius-md); border: 1px solid var(--ml-border-strong);
+  background: var(--ml-bg); color: var(--ml-text); font-size: 12.5px; line-height: 1.45; }
+.ml-list-filters { display: flex; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.ml-list-filters select { flex: 1 1 112px; min-width: 0; padding: 6px 8px; border-radius: var(--ml-radius-md);
+  border: 1px solid var(--ml-border-strong); background: var(--ml-bg); color: var(--ml-text); font-size: 12.5px; line-height: 1.45; }
+.ml-list-toolbar-meta { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.ml-list-count { font-size: 12px; color: var(--ml-text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ml-list-loading { display: flex; flex-direction: column; gap: 8px; }
+.ml-list-loading > span { font-size: 12px; color: var(--ml-text-2); }
+.ml-card-skeleton { pointer-events: none; display: flex; flex-direction: column; gap: 8px; min-height: 66px; box-shadow: none; }
+.ml-card-skeleton:hover { border-color: var(--ml-border); box-shadow: none; }
+.ml-skeleton-line { display: block; height: 10px; border-radius: var(--ml-radius-pill); background: var(--ml-surface-subtle); }
+.ml-skeleton-title { width: 62%; height: 13px; background: color-mix(in srgb, var(--ml-text-2) 18%, var(--ml-surface-subtle)); }
+.ml-skeleton-line:not(.ml-skeleton-title) { width: 88%; }
+.ml-skeleton-short { width: 46%; }
+.ml-empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 32px 16px; text-align: center; color: var(--ml-text-2); background: var(--ml-surface-subtle);
+  border: 1px dashed var(--ml-border-strong); border-radius: var(--ml-radius-md); }
+.ml-empty-state b { color: var(--ml-text); font-size: 13px; }
+.ml-empty-state span { font-size: 12px; line-height: 1.55; max-width: 420px; }
+.ml-empty-state button { margin-top: 4px; }
+.ml-empty-state.ml-empty-compact { padding: 12px 8px; border: none; background: transparent; }
+.ml-list-more { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px;
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); background: var(--ml-surface-subtle);
+  color: var(--ml-text-2); font-size: 12px; }
+.ml-body { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 12.5px; line-height: 1.6; margin: 0 0 8px;
   max-height: 220px; overflow: auto; }
-.ml-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
-.ml-tag { font-size: 10px; padding: 1px 7px; border-radius: 999px; background: rgba(59,130,246,.12); color: var(--dsw-alias-accent, #2563eb); }
-.ml-card-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.ml-card-actions button, .ml-panel-head button, .ml-filter button, .ml-actions button, .ml-node-card button, .ml-modal-head button {
-  border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
-  border-radius: 7px; padding: 4px 10px; font-size: 11px; cursor: pointer; }
-.ml-card-actions button:hover, .ml-panel-head button:hover, .ml-filter button:hover { opacity: .8; }
-.ml-danger { color: #dc2626 !important; border-color: rgba(220,38,38,.4) !important; }
-.ml-primary { background: var(--dsw-alias-accent, #2563eb) !important; color: #fff !important; }
-.ml-empty { text-align: center; padding: 26px 10px; opacity: .55; font-size: 12px; }
-.ml-hint { font-size: 11px; opacity: .6; background: var(--dsw-alias-bg-base, #f9fafb);
-  border-radius: 8px; padding: 7px 10px; }
-.ml-hint button { margin-left: 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
-  border-radius: 7px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
-.ml-hint button:hover { opacity: .8; }
-.ml-conn-error { font-size: 12px; color: #dc2626; background: rgba(220,38,38,.08);
-  border: 1px solid rgba(220,38,38,.35); border-radius: 8px; padding: 10px 12px;
+.ml-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.ml-tag { font-size: 11px; line-height: 1.35; padding: 2px 8px; border-radius: var(--ml-radius-pill);
+  background: var(--ml-accent-soft); color: var(--ml-accent-text); }
+.ml-card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ml-card-actions button, .ml-card-quick button, .ml-panel-head button, .ml-filter button, .ml-actions button, .ml-node-card button, .ml-modal-head button,
+.ml-graph-tools button, .ml-hint button, .ml-conn-error button, .ml-recycle-head button, .ml-working-row button, .ml-q-actions button,
+.ml-list-toolbar-meta button, .ml-empty-state button, .ml-list-more button,
+.ml-persona-head button, .ml-snap-view-head button, .ml-page-head button {
+  border: 1px solid var(--ml-border-strong); background: var(--ml-surface); color: var(--ml-text);
+  border-radius: var(--ml-radius-md); padding: 5px 10px; font-size: 12px; line-height: 1.4; cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease, transform .08s ease; }
+.ml-card-quick button, .ml-q-actions button, .ml-working-row button, .ml-hint button { padding: 4px 9px; font-size: 11.5px; }
+.ml-card-actions button:hover, .ml-card-quick button:hover, .ml-panel-head button:hover, .ml-filter button:hover, .ml-actions button:hover,
+.ml-graph-tools button:hover, .ml-hint button:hover, .ml-recycle-head button:hover, .ml-working-row button:hover, .ml-q-actions button:hover,
+.ml-list-toolbar-meta button:hover, .ml-empty-state button:hover, .ml-list-more button:hover,
+.ml-persona-head button:hover, .ml-snap-view-head button:hover, .ml-page-head button:hover {
+  background: var(--ml-surface-hover); border-color: var(--ml-accent); color: var(--ml-text); }
+.ml-card-actions button:not(:disabled):active, .ml-card-quick button:not(:disabled):active, .ml-panel-head button:not(:disabled):active,
+.ml-filter button:not(:disabled):active, .ml-actions button:not(:disabled):active, .ml-graph-tools button:not(:disabled):active,
+.ml-hint button:not(:disabled):active, .ml-recycle-head button:not(:disabled):active, .ml-working-row button:not(:disabled):active,
+.ml-q-actions button:not(:disabled):active, .ml-tab:not(:disabled):active, .ml-conn-error button:not(:disabled):active,
+.ml-modal-head button:not(:disabled):active, .ml-node-card button:not(:disabled):active, .ml-list-toolbar-meta button:not(:disabled):active,
+.ml-empty-state button:not(:disabled):active, .ml-list-more button:not(:disabled):active,
+.ml-persona-head button:not(:disabled):active, .ml-snap-view-head button:not(:disabled):active,
+.ml-page-head button:not(:disabled):active { transform: translateY(1px); }
+.ml-root button:focus-visible, .ml-root summary:focus-visible, .ml-root [role="button"]:focus-visible, .ml-root a:focus-visible,
+.ml-modal-mask button:focus-visible { outline: 2px solid var(--ml-accent); outline-offset: 2px; }
+.ml-root button:disabled, .ml-root input:disabled, .ml-root select:disabled, .ml-modal-mask button:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; transform: none; }
+.ml-danger { color: var(--ml-danger) !important; border-color: color-mix(in srgb, var(--ml-danger) 45%, var(--ml-border)) !important; }
+.ml-danger:hover { background: var(--ml-danger-soft) !important; border-color: var(--ml-danger) !important; color: var(--ml-danger) !important; }
+.ml-primary { background: var(--ml-accent-fill) !important; color: #fff !important; border-color: transparent !important; }
+.ml-primary:hover { background: color-mix(in srgb, var(--ml-accent-fill) 86%, #000) !important; color: #fff !important; }
+.ml-empty { text-align: center; padding: 26px 10px; color: var(--ml-text-2); font-size: 12.5px; }
+.ml-hint { font-size: 12px; line-height: 1.5; color: var(--ml-text-2); background: var(--ml-surface-subtle);
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); padding: 8px 10px; }
+.ml-hint button { margin-left: 8px; }
+.ml-conn-error { font-size: 12.5px; line-height: 1.5; color: var(--ml-danger); background: var(--ml-danger-soft);
+  border: 1px solid color-mix(in srgb, var(--ml-danger) 38%, var(--ml-border)); border-radius: var(--ml-radius-md); padding: 10px 12px;
   display: flex; gap: 10px; align-items: center; justify-content: space-between; }
-.ml-conn-error button { flex: none; border: 1px solid rgba(220,38,38,.45); background: transparent;
-  color: inherit; border-radius: 7px; padding: 4px 10px; font-size: 11px; cursor: pointer; }
-.ml-dim { opacity: .5; font-size: 11px; margin-left: auto; }
-.ml-md { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
-  border-radius: 10px; padding: 12px 16px; line-height: 1.65; font-size: 12.5px; }
-.ml-md .ml-h { font-weight: 700; margin: 10px 0 4px; }
+.ml-conn-error button { flex: none; border-color: color-mix(in srgb, var(--ml-danger) 45%, var(--ml-border)); color: var(--ml-danger); background: transparent; }
+.ml-conn-error button:hover { background: var(--ml-danger-soft); border-color: var(--ml-danger); }
+.ml-dim { color: var(--ml-text-2); font-size: 11.5px; margin-left: auto; }
+.ml-md { background: var(--ml-surface); border: 1px solid var(--ml-border); border-radius: var(--ml-radius-lg);
+  padding: 12px 16px; line-height: 1.7; font-size: 13px; }
+.ml-md .ml-h { font-weight: 700; margin: 12px 0 4px; }
 .ml-md .ml-h:first-child { margin-top: 0; }
-.ml-md .ml-h2, .ml-md .ml-h3 { font-size: 13px; border-left: 3px solid var(--dsw-alias-accent, #2563eb); padding-left: 8px; }
+.ml-md .ml-h2, .ml-md .ml-h3 { font-size: 13px; border-left: 3px solid var(--ml-accent); padding-left: 8px; }
 .ml-md ul { margin: 4px 0; padding-left: 18px; }
-.ml-timeline { display: flex; flex-direction: column; gap: 6px; }
-.ml-snap { display: flex; flex-direction: column; gap: 2px; background: var(--dsw-alias-bg-layer-1, #fff);
-  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 8px; padding: 8px 12px; cursor: pointer; font-size: 12px;
-  width: 100%; color: inherit; font-family: inherit; text-align: left; }
-.ml-snap:hover { border-color: var(--dsw-alias-accent, #2563eb); }
-.ml-snap span { opacity: .6; font-size: 11px; }
-.ml-snap-view { border-color: var(--dsw-alias-accent, #2563eb); }
-.ml-graph-wrap { position: relative; min-height: 320px; height: 420px; background: var(--dsw-alias-bg-layer-1, #fff);
-  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 12px; overflow: hidden; }
+.ml-timeline { display: flex; flex-direction: column; gap: 8px; }
+.ml-snap { display: flex; flex-direction: column; gap: 3px; background: var(--ml-surface);
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); padding: 10px 12px; cursor: pointer; font-size: 12.5px;
+  width: 100%; color: inherit; font-family: inherit; text-align: left; transition: border-color .15s ease, background-color .15s ease; }
+.ml-snap:hover { border-color: var(--ml-accent); background: var(--ml-surface-hover); }
+.ml-snap span { color: var(--ml-text-2); font-size: 11.5px; }
+.ml-snap-on { border-color: var(--ml-accent); background: var(--ml-accent-soft); }
+.ml-snap-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ml-snap .ml-snap-version { font-weight: 700; font-size: 12px; color: color-mix(in srgb, var(--ml-accent) 60%, var(--ml-text));
+  background: var(--ml-accent-soft); border-radius: var(--ml-radius-pill); padding: 1px 8px; }
+.ml-snap-time { font-weight: 600; font-size: 12px; color: var(--ml-text); font-variant-numeric: tabular-nums; }
+.ml-snap-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--ml-text-2); }
+.ml-snap-summary { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ml-text-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ml-snap-view { border-color: var(--ml-accent); margin-top: 12px; }
+.ml-snap-view-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--ml-border); }
+.ml-snap-view-head b { display: block; font-size: 13px; }
+.ml-snap-view-meta { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ml-text-2); }
+.ml-persona-head { margin-bottom: 0; }
+.ml-persona-head > div { min-width: 0; }
+.ml-persona-head-meta { font-size: 11.5px; color: var(--ml-text-2); }
+.ml-persona-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 12px; align-items: start; }
+.ml-persona-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ml-persona-current .ml-md { border: none; background: transparent; padding: 0; }
+.ml-persona-timeline-panel .ml-timeline { max-height: 440px; overflow-y: auto; padding-right: 2px; }
+.ml-persona-loading { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 180px;
+  padding: 24px 16px; color: var(--ml-text-2); background: var(--ml-surface-subtle);
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); }
+.ml-persona-loading b { display: block; color: var(--ml-text); font-size: 13px; }
+.ml-persona-loading span { font-size: 12px; }
+.ml-evidence-list { display: flex; flex-direction: column; }
+.ml-evidence-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0;
+  border-bottom: 1px solid var(--ml-border); font-size: 12.5px; }
+.ml-evidence-item:last-child { border-bottom: none; }
+.ml-evidence-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; flex: 1; }
+.ml-evidence-main .ml-q-title { flex: 1 1 160px; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.45; }
+.ml-evidence-meta { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ml-evidence-excluded { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--ml-border); }
+.ml-evidence-excluded summary { cursor: pointer; font-size: 12px; color: var(--ml-text-2); padding: 2px 0; }
+.ml-evidence-excluded summary:hover { color: var(--ml-text); }
+.ml-evidence-excluded .ml-evidence-item { padding: 6px 0; }
+.ml-graph-wrap { position: relative; min-height: 320px; height: 420px; background: var(--ml-surface);
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-lg); overflow: hidden; }
 .ml-graph-inner { position: relative; width: 100%; height: 100%; }
 .ml-graph-wrap canvas { display: block; width: 100%; height: 100%; }
-/* 星云版：深空底色固定（画布自己画背景），玻璃图例 */
+/* 星云画布保持固定深空底色（画布自己画背景），外围信息卡与图例使用实色深底，不做玻璃模糊 */
+.ml-graph-main { height: 500px; }
 .ml-graph-nebula { background: #0a0f1f; border-color: rgba(120,140,220,.25); }
-.ml-graph-legend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 10px; flex-wrap: wrap;
-  align-items: center; font-size: 11px; pointer-events: none; color: #b8c3e8;
-  background: rgba(10,16,34,.62); backdrop-filter: blur(6px); padding: 5px 12px; border-radius: 8px;
-  border: 1px solid rgba(120,140,220,.22); }
-.ml-graph-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px;
-  box-shadow: 0 0 6px currentColor; }
+.ml-graph-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; padding: 8px 10px;
+  font-size: 11.5px; color: var(--ml-text-2); background: var(--ml-surface); border: 1px solid var(--ml-border);
+  border-radius: var(--ml-radius-md); }
+.ml-graph-legend-kinds { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--ml-text); }
+.ml-graph-legend-kinds span { display: inline-flex; align-items: center; gap: 4px; }
+.ml-graph-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ml-graph-legend .ml-dim { color: var(--ml-text-2); margin-left: auto; }
 .ml-node-card { position: absolute; top: 12px; right: 12px; width: min(280px, 72%);
   display: flex; flex-direction: column; gap: 8px;
-  background: rgba(10,16,34,.82); backdrop-filter: blur(10px); border: 1px solid rgba(120,140,220,.3);
-  border-radius: 12px; padding: 12px 14px; font-size: 12px; color: #dbe3ff;
-  box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  background: rgba(11,17,34,.94); border: 1px solid rgba(120,140,220,.32);
+  border-radius: var(--ml-radius-lg); padding: 12px 14px; font-size: 12.5px; color: #e2e9ff;
+  box-shadow: 0 8px 24px rgba(0,0,0,.38); }
 .ml-node-card-head { display: flex; align-items: flex-start; gap: 8px; }
-.ml-node-card-head b { flex: 1; line-height: 1.4; word-break: break-word; font-size: 13px; }
-.ml-node-card-head button { flex: none; color: #dbe3ff !important; border-color: rgba(120,140,220,.4) !important;
-  background: transparent !important; width: 22px; height: 22px; padding: 0; line-height: 1; border-radius: 6px; }
-.ml-node-card-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ml-node-card-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; box-shadow: 0 0 6px rgba(140,170,255,.35); }
+.ml-node-card-head b { flex: 1; line-height: 1.4; word-break: break-word; font-size: 13px; color: #eef3ff; }
+.ml-node-card-head button { flex: none; color: #e2e9ff !important; border-color: rgba(120,140,220,.42) !important;
+  background: transparent !important; width: 24px; height: 24px; padding: 0; line-height: 1; border-radius: var(--ml-radius-sm); }
+.ml-node-card button:hover { background: rgba(255,255,255,.12) !important; border-color: rgba(180,198,255,.55) !important; color: #fff !important; }
+.ml-node-card button:focus-visible { outline-color: #b9c8ff; }
+.ml-node-card-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 /* 深色信息卡里的 chip 样式：必须限定在 .ml-node-card 下，避免覆盖浅色界面的状态 chip */
-.ml-node-card .ml-chip { font-size: 10px; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(150,165,220,.35);
-  background: transparent; color: #b9c4ee; font-style: normal; white-space: nowrap; }
+.ml-node-card .ml-chip { font-size: 11px; padding: 2px 8px; border-radius: var(--ml-radius-pill); border: 1px solid rgba(150,165,220,.35);
+  background: transparent; color: #c8d3f1; font-style: normal; white-space: nowrap; }
+.ml-node-card .ml-node-status-active { color: #a4ecd6; border-color: rgba(45,212,167,.45); }
+.ml-node-card .ml-node-status-pending { color: #ffd38a; border-color: rgba(255,176,46,.45); }
+.ml-node-card .ml-node-status-sleeping, .ml-node-card .ml-node-status-rejected, .ml-node-card .ml-node-status-deleted { color: #c8d3f1; }
 .ml-node-card-row { display: flex; align-items: center; gap: 8px; }
-.ml-node-card-row > span { opacity: .7; flex: none; }
-.ml-node-card-row .ml-bar { flex: 1; height: 6px; border-radius: 999px; background: rgba(255,255,255,.12); overflow: hidden; }
-.ml-node-card-row .ml-bar i { display: block; height: 100%; border-radius: 999px; }
+.ml-node-card-row > span { color: rgba(226,233,255,.78); flex: none; }
+.ml-node-card-row .ml-bar { flex: 1; height: 6px; border-radius: var(--ml-radius-pill); background: rgba(255,255,255,.14); overflow: hidden; }
+.ml-node-card-row .ml-bar i { display: block; height: 100%; border-radius: var(--ml-radius-pill); }
 .ml-node-card-row b { flex: none; font-variant-numeric: tabular-nums; }
-.ml-node-card-tags { font-size: 11px; opacity: .7; word-break: break-word; line-height: 1.5; }
-.ml-node-card-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10px; opacity: .55; }
-.ml-graph-tools { display: flex; gap: 6px; }
-.ml-graph-tools button { border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
-  border-radius: 7px; padding: 4px 10px; font-size: 11px; cursor: pointer; }
-.ml-graph-tools button:hover { opacity: .85; }
-.ml-graph-tools .ml-tgl-on { background: var(--dsw-alias-accent, #2563eb) !important; color: #fff !important; border-color: transparent !important; }
-.ml-empty-dark { color: #8b95b0; }
-.ml-patrol { white-space: pre-wrap; word-break: break-word; font: 11px/1.6 ui-monospace, monospace; margin: 8px 0 0;
-  max-height: 320px; overflow: auto; background: var(--dsw-alias-bg-base, #f9fafb); border-radius: 8px; padding: 10px 12px;
-  color: var(--dsw-alias-label-secondary, #555); }
+.ml-node-card-tags { font-size: 11.5px; color: rgba(226,233,255,.78); word-break: break-word; line-height: 1.5; }
+.ml-node-card-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: rgba(226,233,255,.68);
+  padding-top: 8px; border-top: 1px solid rgba(150,165,220,.18); }
+.ml-graph-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; padding: 24px; text-align: center; color: #c8d2ef; }
+.ml-graph-state b { font-size: 14px; color: #eef3ff; }
+.ml-graph-state > span:not(.ml-graph-spinner) { font-size: 12px; line-height: 1.55; max-width: 420px; }
+.ml-graph-state button { border: 1px solid rgba(150,165,220,.45); background: rgba(20,29,54,.9); color: #e2e9ff;
+  border-radius: var(--ml-radius-md); padding: 5px 12px; font-size: 12px; cursor: pointer; }
+.ml-graph-state button:hover { background: rgba(40,54,94,.9); border-color: #9db6ff; color: #fff; }
+.ml-graph-state button:focus-visible { outline: 2px solid #b9c8ff; outline-offset: 2px; }
+.ml-graph-spinner { display: inline-block; width: 24px; height: 24px; border-radius: 50%; flex: none;
+  border: 2px solid rgba(150,165,220,.25); border-top-color: #9db6ff; animation: ml-spin .9s linear infinite; }
+@keyframes ml-spin { to { transform: rotate(360deg); } }
+.ml-graph-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.ml-graph-tools button { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .08s ease; }
+.ml-graph-tools .ml-tgl-on { background: var(--ml-accent-fill) !important; color: #fff !important; border-color: transparent !important; }
+.ml-graph-list summary { cursor: pointer; font-size: 12px; color: var(--ml-text-2); }
+.ml-node-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.ml-node-pick { border: 1px solid var(--ml-border); background: var(--ml-surface); color: var(--ml-text);
+  border-radius: var(--ml-radius-pill); padding: 4px 10px; font-size: 12px; line-height: 1.4; cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
+.ml-node-pick:hover { border-color: var(--ml-accent); background: var(--ml-surface-hover); }
+.ml-node-pick.ml-on { border-color: var(--ml-accent); background: var(--ml-accent-soft); color: var(--ml-text); font-weight: 600; }
+.ml-modal-graph-hint { flex: 1; min-width: 0; padding: 0 8px; text-align: center; font-size: 11.5px; font-weight: 400; color: #a9b4cf; }
+.ml-empty-dark { color: #a9b4cf; }
+.ml-patrol { white-space: pre-wrap; word-break: break-word; font: 12px/1.65 ui-monospace, monospace; margin: 8px 0 0;
+  max-height: 320px; overflow: auto; background: var(--ml-bg); border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); padding: 10px 12px;
+  color: var(--ml-text-2); }
 .ml-recycle-head { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
 .ml-recycle-head .ml-hint { flex: 1 1 280px; }
-.ml-recycle-head button { flex: none; border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent;
-  color: inherit; border-radius: 7px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
-.ml-recycle-head button:hover { opacity: .8; }
-.ml-working-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0;
-  border-bottom: 1px dashed var(--dsw-alias-border-l1, #e5e7eb); font-size: 12px; }
+.ml-recycle-head button { flex: none; }
+.ml-working-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0;
+  border-bottom: 1px solid var(--ml-border); font-size: 12.5px; }
 .ml-working-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .ml-working-main .ml-chip { flex: none; }
 .ml-working-row:last-child { border-bottom: none; }
-.ml-working-row button { border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
-  border-radius: 7px; padding: 3px 10px; font-size: 11px; cursor: pointer; }
 /* 夜巡队列 */
-.ml-q-sec { font-size: 11px; font-weight: 600; opacity: .7; margin: 10px 0 4px; }
-.ml-q-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px;
-  border-bottom: 1px dashed var(--dsw-alias-border-l1, #e5e7eb); }
+.ml-q-sec { font-size: 12px; font-weight: 600; color: var(--ml-text-2); margin: 12px 0 4px; }
+.ml-q-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 12.5px;
+  border-bottom: 1px solid var(--ml-border); }
 .ml-q-row:last-child { border-bottom: none; }
-.ml-q-id { opacity: .5; font-variant-numeric: tabular-nums; flex: none; }
+.ml-q-id { color: var(--ml-text-2); font-size: 11.5px; font-variant-numeric: tabular-nums; flex: none; }
 .ml-q-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ml-q-meta { opacity: .55; font-size: 11px; flex: none; }
-.ml-q-actions { display: flex; gap: 5px; flex: none; align-items: center; }
-.ml-q-actions button { border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: transparent; color: inherit;
-  border-radius: 7px; padding: 3px 9px; font-size: 11px; cursor: pointer; }
-.ml-q-actions button:hover { opacity: .8; }
-.ml-q-tag { width: 90px; padding: 3px 8px; border-radius: 7px; font-size: 11px; color: inherit;
-  border: 1px solid var(--dsw-alias-border-l2, #d1d5db); background: var(--dsw-alias-bg-base, #f9fafb); }
-.ml-diff { font-size: 11.5px; margin: 6px 0 10px; padding: 8px 10px; border-radius: 8px;
-  background: var(--dsw-alias-bg-base, #f9fafb); }
-.ml-diff-add { color: #0f7b3f; }
-.ml-diff-del { color: #b42318; }
-.ml-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; max-width: 560px; }
-.ml-field > span { font-size: 12px; font-weight: 500; }
-.ml-field input, .ml-field select { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
-  background: var(--dsw-alias-bg-base, #f9fafb); color: inherit; font-size: 12px; }
-.ml-field small { opacity: .6; font-size: 11px; line-height: 1.45; }
+.ml-q-meta { color: var(--ml-text-2); font-size: 11.5px; flex: none; }
+.ml-q-actions { display: flex; gap: 6px; flex: none; align-items: center; }
+.ml-q-tag { width: 90px; padding: 4px 8px; border-radius: var(--ml-radius-md); font-size: 12px; color: var(--ml-text);
+  border: 1px solid var(--ml-border-strong); background: var(--ml-bg); }
+.ml-diff { font-size: 12px; line-height: 1.55; margin: 6px 0 10px; padding: 8px 10px; border-radius: var(--ml-radius-md);
+  background: var(--ml-surface-subtle); border: 1px solid var(--ml-border); }
+.ml-diff-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 4px; }
+.ml-diff-counts { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ml-diff-counts em { font-style: normal; }
+.ml-diff-same { color: var(--ml-text-2); }
+.ml-diff-more { color: var(--ml-text-2); font-size: 11.5px; margin-top: 4px; }
+.ml-diff-add { color: var(--ml-ok); }
+.ml-diff-del { color: var(--ml-danger); }
+.ml-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; max-width: 560px; }
+.ml-field > span { font-size: 12.5px; font-weight: 500; color: var(--ml-text); }
+.ml-field input, .ml-field select { padding: 6px 10px; border-radius: var(--ml-radius-md); border: 1px solid var(--ml-border-strong);
+  background: var(--ml-bg); color: var(--ml-text); font-size: 12.5px; line-height: 1.45; }
+.ml-field small { color: var(--ml-text-2); font-size: 11.5px; line-height: 1.5; }
 .ml-field-check { flex-direction: row; align-items: flex-start; gap: 4px 8px; flex-wrap: wrap; max-width: none; }
 .ml-field-check input { margin-top: 2px; flex: none; }
 .ml-field-check > span { white-space: nowrap; flex: none; }
@@ -197,99 +418,146 @@ const CSS = `
 .ml-config .ml-cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 18px; align-items: start; }
 .ml-config .ml-field, .ml-config .ml-import { max-width: none; }
 .ml-config .ml-import { margin-bottom: 10px; }
-.ml-config .ml-import + .ml-import { padding-top: 10px; border-top: 1px dashed var(--dsw-alias-border-l1, #e5e7eb); }
-.ml-cfg-sec { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
-  border-radius: 12px; padding: 12px 14px 4px; }
+.ml-config .ml-import + .ml-import { padding-top: 12px; border-top: 1px solid var(--ml-border); }
+.ml-cfg-sec { background: var(--ml-surface); border: 1px solid var(--ml-border);
+  border-radius: var(--ml-radius-lg); padding: 14px 14px 6px; }
 .ml-sec-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
-  font-size: 13px; font-weight: 600; margin-bottom: 10px; padding-bottom: 6px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1, #e5e7eb); }
+  font-size: 13.5px; font-weight: 600; margin-bottom: 12px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--ml-border); }
 .ml-sec-title .ml-dim { font-weight: 400; }
-.ml-panel summary { cursor: pointer; font-weight: 600; }
+.ml-sec-toggle { width: 100%; border: none; border-bottom: 1px solid var(--ml-border);
+  background: transparent; color: inherit; font-family: inherit; text-align: left; cursor: pointer;
+  border-radius: var(--ml-radius-sm); transition: color .15s ease; }
+.ml-sec-toggle:hover { color: var(--ml-accent); }
+.ml-sec-head-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.ml-sec-caret { display: inline-block; width: 12px; text-align: center; font-size: 11px; line-height: 1; opacity: .65; color: var(--ml-text-2);
+  transform: rotate(90deg); transition: transform .15s ease, opacity .15s ease; }
+.ml-sec-caret.ml-collapsed { transform: rotate(0deg); }
+.ml-cfg-body[hidden] { display: none !important; }
+.ml-cfg-sec[data-collapsed="1"] { padding-bottom: 12px; }
+.ml-cfg-sec[data-collapsed="1"] .ml-sec-title { margin-bottom: 0; border-bottom-color: transparent; }
+.ml-panel summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
 .ml-span-2 { grid-column: 1 / -1; }
 .ml-save-bar { position: sticky; bottom: -1px; z-index: 5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 10px 12px; background: var(--dsw-alias-bg-base, #f9fafb);
-  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 10px; box-shadow: 0 -4px 14px rgba(15,23,42,.06); }
+  padding: 10px 12px; background: var(--ml-surface);
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-lg); box-shadow: var(--ml-shadow-md); }
 .ml-save-bar .ml-actions { margin-top: 0; }
-.ml-note-err { color: #dc2626; font-size: 11.5px; }
-.ml-note-ok { color: #0f7b3f; font-size: 11.5px; }
-button:disabled { opacity: .5; cursor: not-allowed; }
+.ml-save-state { font-size: 12px; }
+.ml-dirty-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--ml-warn); }
+.ml-dirty-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ml-warn); display: inline-block; }
+.ml-note-err { color: var(--ml-danger); font-size: 12px; }
+.ml-note-ok { color: var(--ml-ok); font-size: 12px; }
+.ml-danger-zone { background: var(--ml-danger-soft); border: 1px solid color-mix(in srgb, var(--ml-danger) 30%, var(--ml-border));
+  border-radius: var(--ml-radius-lg); padding: 12px 14px; }
+.ml-danger-zone .ml-sec-title { border-bottom-color: color-mix(in srgb, var(--ml-danger) 22%, var(--ml-border)); }
+.ml-danger-zone .ml-actions { margin-top: 10px; }
 /* 保留策略：按类型的「期限 + 条数」双列输入（替代 "kind:days" 手写字符串） */
-.ml-retention-head { display: grid; grid-template-columns: 68px 1fr 1fr; gap: 6px; font-size: 11px; opacity: .55; padding: 0 8px; }
+.ml-retention-head { display: grid; grid-template-columns: 68px 1fr 1fr; gap: 6px; font-size: 11.5px; color: var(--ml-text-2); padding: 0 8px; }
 .ml-retention-head span:not(:first-child) { text-align: right; }
-.ml-retention-grid { display: flex; flex-direction: column; gap: 5px; width: 100%; }
+.ml-retention-grid { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .ml-retention-cell { display: grid; grid-template-columns: 68px 1fr 1fr; align-items: center; gap: 6px;
-  padding: 4px 8px; font-size: 12px;
-  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-1, #fff); }
-.ml-retention-kind { opacity: .8; }
-.ml-retention-cell input { width: 100%; min-width: 0; padding: 3px 6px; font-size: 12px; text-align: right;
-  border: 1px solid var(--dsw-alias-border-l2, #d1d5db); border-radius: 6px;
-  background: var(--dsw-alias-bg-base, #f9fafb); color: inherit; }
-.ml-retention-core { opacity: .6; }
-.ml-retention-core em { grid-column: 2 / 4; font-style: normal; font-size: 11px; text-align: right; }
+  padding: 6px 8px; font-size: 12.5px;
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md);
+  background: var(--ml-surface); }
+.ml-retention-kind { color: var(--ml-text-2); }
+.ml-retention-cell input { width: 100%; min-width: 0; padding: 4px 6px; font-size: 12px; text-align: right;
+  border: 1px solid var(--ml-border-strong); border-radius: var(--ml-radius-sm);
+  background: var(--ml-bg); color: var(--ml-text); }
+.ml-retention-core { color: var(--ml-text-2); }
+.ml-retention-core em { grid-column: 2 / 4; font-style: normal; font-size: 11.5px; text-align: right; }
 /* 导入 / 迁移 */
-.ml-import-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.ml-import-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .ml-import-row input[type="file"] { font-size: 12px; max-width: 100%; }
 .ml-import-row select, .ml-import-row input[type="text"], .ml-import-row input[type="password"], .ml-import-row input:not([type]) {
-  font-size: 12px; padding: 5px 8px; border-radius: 7px; max-width: 100%;
-  border: 1px solid var(--dsw-alias-border-l2, #d1d5db);
-  background: var(--dsw-alias-bg-layer-1, #fff); color: inherit; }
-.ml-q-tag-form { display: flex; gap: 5px; align-items: center; margin: 0; }
+  font-size: 12.5px; padding: 6px 8px; border-radius: var(--ml-radius-md); max-width: 100%;
+  border: 1px solid var(--ml-border-strong);
+  background: var(--ml-bg); color: var(--ml-text); }
+.ml-q-tag-form { display: flex; gap: 6px; align-items: center; margin: 0; }
 .ml-q-tag-form .ml-q-tag { width: 118px; }
-.ml-import-preview { border: 1px dashed var(--dsw-alias-border-l2, #d1d5db); border-radius: 8px;
-  padding: 8px 10px; margin: 6px 0; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.ml-import-preview { border: 1px dashed var(--ml-border-strong); border-radius: var(--ml-radius-md);
+  padding: 8px 10px; margin: 6px 0; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
 .ml-toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 99999;
-  background: rgba(15,20,40,.85); backdrop-filter: blur(8px); color: #e7ecff;
-  padding: 8px 18px; border-radius: 999px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.35);
-  border: 1px solid rgba(120,140,220,.3); }
-.ml-sidebar-btn { font-size: 15px; line-height: 1; border: none; background: transparent; cursor: pointer; opacity: .75; padding: 4px; }
-.ml-sidebar-btn:hover { opacity: 1; }
+  background: #1f2937; color: #f8fafc;
+  padding: 9px 14px; border-radius: var(--ml-radius-md); font-size: 12.5px; box-shadow: var(--ml-shadow-md);
+  border: 1px solid rgba(255,255,255,.14); }
+.ml-sidebar-btn { font-size: 15px; line-height: 1; border: none; background: transparent; color: var(--ml-text-2); cursor: pointer; padding: 5px;
+  border-radius: var(--ml-radius-sm); transition: background-color .15s ease, color .15s ease; }
+.ml-sidebar-btn:hover { background: var(--ml-surface-subtle); color: var(--ml-text); }
 /* 侧栏 footer 按钮：整行宽 + 图标 + 文字（footerActions 容器需要 :has() 撑行，否则被裁切） */
 [class*="footerActions"]:has(.ml-footer-btn), :has(> .ml-footer-btn) { width: 100%; }
 [class*="footerActions"]:has(.ml-footer-btn) { flex-wrap: wrap; }
 .ml-footer-btn { display: flex; align-items: center; gap: 9px; width: 100%; flex: 0 0 auto; min-width: 0;
-  padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.14));
-  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,.04)); color: var(--dsw-alias-label-secondary, #6b7280);
-  font: inherit; font-size: 13.5px; line-height: 18px; border-radius: 8px; cursor: pointer; text-align: left; }
-.ml-footer-btn:hover { background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,.06)); color: var(--dsw-alias-label-primary, #111); }
+  padding: 8px 10px; border: 1px solid var(--ml-border);
+  background: transparent; color: var(--ml-text-2);
+  font: inherit; font-size: 13.5px; line-height: 18px; border-radius: var(--ml-radius-md); cursor: pointer; text-align: left;
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
+.ml-footer-btn:hover { background: var(--ml-surface-subtle); color: var(--ml-text); border-color: var(--ml-border-strong); }
 .ml-footer-btn:active { transform: translateY(.5px); }
+.ml-footer-btn:focus-visible, .ml-sidebar-btn:focus-visible { outline: 2px solid var(--ml-accent); outline-offset: 2px; }
 .ml-footer-ico { display: inline-flex; flex: none; width: 18px; height: 18px; align-items: center; justify-content: center; font-size: 14px; }
 .ml-footer-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ml-modal-mask { position: fixed; inset: 0; background: rgba(8,10,22,.45); backdrop-filter: blur(6px); z-index: 9998;
+.ml-modal-mask { position: fixed; inset: 0; background: rgba(8,10,22,.52); z-index: 9998;
   display: flex; align-items: flex-start; justify-content: center; padding: 48px 16px 16px; }
 .ml-modal { width: min(860px, 96vw); max-height: 86vh; display: flex; flex-direction: column;
-  background: var(--dsw-alias-bg-base, #f9fafb); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
-  border-radius: 16px; box-shadow: 0 18px 60px rgba(0,0,0,.35); overflow: hidden; }
+  background: var(--ml-bg); border: 1px solid var(--ml-border);
+  border-radius: var(--ml-radius-lg); box-shadow: 0 16px 44px rgba(0,0,0,.3); overflow: hidden; }
 .ml-modal-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px;
-  font-weight: 600; border-bottom: 1px solid var(--dsw-alias-border-l1, #e5e7eb); background: var(--dsw-alias-bg-layer-1, #fff); }
-.ml-modal-head button { border: none; background: transparent; font-size: 18px; cursor: pointer; color: inherit; }
+  font-weight: 600; color: var(--ml-text); border-bottom: 1px solid var(--ml-border); background: var(--ml-surface); }
+.ml-modal-head button { border: none; background: transparent; font-size: 18px; cursor: pointer; color: inherit; padding: 2px 6px; border-radius: var(--ml-radius-sm); }
+.ml-modal-head button:hover { background: var(--ml-surface-subtle); }
 .ml-modal-body { padding: 14px 16px; overflow: auto; }
 .ml-about-hero { display: flex; gap: 14px; align-items: flex-start; padding: 16px;
-  background: linear-gradient(135deg, var(--dsw-alias-bg-layer-1, #fff), var(--dsw-alias-bg-base, #f4f6fb));
-  border: 1px solid var(--dsw-alias-border-l1, #e5e7eb); border-radius: 14px; }
-.ml-about-logo { width: 44px; height: 44px; border-radius: 12px; flex: none; display: flex; align-items: center;
-  justify-content: center; font-size: 24px; background: rgba(59,130,246,.12); }
+  background: var(--ml-surface);
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-lg); }
+.ml-about-logo { width: 44px; height: 44px; border-radius: var(--ml-radius-md); flex: none; display: flex; align-items: center;
+  justify-content: center; font-size: 24px; background: var(--ml-accent-soft); }
 .ml-about-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ml-about-title b { font-size: 16px; }
-.ml-about-hero p { margin: 6px 0 0; font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #4b5563); }
+.ml-about-hero p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.65; color: var(--ml-text-2); }
 .ml-about-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-.ml-about-card { background: var(--dsw-alias-bg-layer-1, #fff); border: 1px solid var(--dsw-alias-border-l1, #e5e7eb);
-  border-radius: 10px; padding: 12px 14px; }
-.ml-about-card b { display: block; font-size: 12.5px; margin-bottom: 4px; }
-.ml-about-card span { display: block; font-size: 11.5px; line-height: 1.6; opacity: .7; }
-.ml-about-list { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.75; color: var(--dsw-alias-label-secondary, #4b5563); }
+.ml-about-card { background: var(--ml-surface); border: 1px solid var(--ml-border);
+  border-radius: var(--ml-radius-lg); padding: 12px 14px; }
+.ml-about-card b { display: block; font-size: 13px; margin-bottom: 4px; }
+.ml-about-card span { display: block; font-size: 12px; line-height: 1.6; color: var(--ml-text-2); }
+.ml-about-list { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.75; color: var(--ml-text-2); }
 .ml-about-list li + li { margin-top: 4px; }
-.ml-about-path { word-break: break-all; font-family: ui-monospace, monospace; font-size: 11px; padding: 1px 5px;
-  border-radius: 5px; background: var(--dsw-alias-bg-base, #f3f4f6); }
-.ml-about-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 11.5px;
-  color: var(--dsw-alias-label-secondary, #6b7280); padding: 10px 14px; }
-.ml-about-meta a { color: var(--dsw-alias-accent, #2563eb); text-decoration: none; }
+.ml-about-path { word-break: break-all; font-family: ui-monospace, monospace; font-size: 11.5px; padding: 1px 5px;
+  border-radius: var(--ml-radius-sm); background: var(--ml-surface-subtle); }
+.ml-about-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 12px;
+  color: var(--ml-text-2); padding: 10px 14px; }
+.ml-about-meta a { color: var(--ml-accent); text-decoration: none; }
 .ml-about-meta a:hover { text-decoration: underline; }
 /* 弹窗内画布用绝对定位铺满 header 以下区域 —— 不依赖 vh/flex 的参与计算，不可能算矮 */
 .ml-graph-modal-bg .ml-modal-head, .ml-modal-graph .ml-modal-head { background: #0a0f1f; color: #dbe3ff; border-color: rgba(120,140,220,.25); }
+.ml-modal-graph .ml-modal-head button:hover { background: rgba(255,255,255,.12); }
+.ml-modal-graph .ml-modal-head button:focus-visible { outline-color: #b9c8ff; }
 .ml-modal-graph { position: relative; width: min(1200px, 94vw); height: 86vh; background: #0a0f1f; border-color: rgba(120,140,220,.3); }
 .ml-graph-full { position: absolute; top: 45px; left: 0; right: 0; bottom: 0;
   height: auto !important; min-height: 0 !important; border: none; border-top: 1px solid rgba(120,140,220,.25); border-radius: 0; }
+@media (max-width: 900px) {
+  .ml-overview-grid { grid-template-columns: 1fr; }
+  .ml-overview-left .ml-curve-panel, .ml-overview-right .ml-working-panel { flex: 0 0 auto; }
+  .ml-list-toolbar { grid-template-columns: 1fr; }
+  .ml-list-toolbar-meta { justify-content: flex-start; }
+  .ml-persona-grid { grid-template-columns: 1fr; }
+  .ml-graph-main { height: 400px; }
+  .ml-graph-legend .ml-dim { margin-left: 0; }
+  .ml-node-card { top: 8px; right: 8px; width: min(260px, calc(100% - 20px)); padding: 10px 12px; }
+  .ml-persona-timeline-panel .ml-timeline { max-height: 360px; }
+}
+@media (max-width: 640px) {
+  .ml-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ml-stats > .ml-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .ml-panel { padding: 10px 12px; }
+  .ml-strength-legend { grid-template-columns: 1fr; }
+  .ml-persona-head { align-items: flex-start; flex-wrap: wrap; }
+  .ml-evidence-item { align-items: flex-start; flex-wrap: wrap; }
+  .ml-modal-graph-hint { display: none; }
+  .ml-node-card { width: min(240px, calc(100% - 18px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ml-graph-spinner { animation: none; }
+}
 `
 
 // 会话令牌：宿主进程内随机生成，不落盘、随重启轮换（见 lib/api.js 文件头）。
@@ -352,6 +620,17 @@ const fmtDate = (iso) => {
   const p = (x) => String(x).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
+// SQLite 空格 UTC / ISO 都能显示成本地「YYYY-MM-DD HH:mm」，时间线不再只露原始串
+const fmtStamp = (v) => {
+  if (!v) return ''
+  const s = String(v)
+  const d = new Date(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s) ? s.replace(' ', 'T') + 'Z' : s)
+  if (isNaN(d)) return s.slice(0, 16).replace('T', ' ')
+  const p = (x) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+const PERSONA_TRIGGER_LABEL = { manual: '手动合成', scheduled: '定时合成', auto: '自动合成', import: '导入', 'live-aggregate': '实时聚合' }
+const strengthChipClass = (v) => { const n = Number(v) || 0; return n >= 2 ? 'ml-str-high' : n >= 0.6 ? 'ml-str-mid' : 'ml-str-low' }
 
 // 审核页「时间范围」预设 → 起始时间（按本地自然日/滚动天数计算，交给后端按 UTC 比较）
 const reviewRangeSince = (range) => {
@@ -380,22 +659,23 @@ function NodeInfoCard({ node, neighbors, onClose }) {
   const color = KIND_COLOR[node.kind] || '#6B7280'
   const st = Number(node.strength) || 0
   const stPct = Math.max(4, Math.min(100, (st / 4) * 100))
-  const barColor = st >= 2 ? '#10B981' : st >= 0.6 ? '#F59E0B' : '#EF4444'
+  const barColor = st >= 2 ? 'var(--ml-ok)' : st >= 0.6 ? 'var(--ml-warn)' : 'var(--ml-danger)'
   return (
-    <div className="ml-node-card" style={{ borderColor: color + '66' }}>
+    <div className="ml-node-card" role="region" aria-label={`节点 #${node.id ?? ''} 信息`} style={{ borderColor: color + '66' }}>
       <div className="ml-node-card-head">
-        <b style={{ color }}>{node.title || node.label}</b>
-        <button onClick={onClose} aria-label="关闭信息卡">×</button>
+        <span className="ml-node-card-dot" style={{ background: color }} aria-hidden="true" />
+        <b>{node.title || node.label}</b>
+        <button type="button" onClick={onClose} aria-label="关闭信息卡" title="关闭信息卡">×</button>
       </div>
       <div className="ml-node-card-chips">
-        <em className="ml-chip" style={{ color, borderColor: color + '66' }}>{KIND_LABEL[node.kind] || node.kind}</em>
+        <em className="ml-chip" style={{ color: '#dbe6ff', borderColor: color + '88' }}>{KIND_LABEL[node.kind] || node.kind}</em>
         <em className="ml-chip">{LAYER_LABEL[node.layer] || node.layer}</em>
-        {node.status && <em className="ml-chip">{STATUS_LABEL[node.status] || node.status}</em>}
+        {node.status && <em className={'ml-chip ml-node-status-' + node.status}>{STATUS_LABEL[node.status] || node.status}</em>}
         {node.source && <em className="ml-chip">{SOURCE_LABEL[node.source] || node.source}</em>}
       </div>
       <div className="ml-node-card-row">
         <span>强度</span>
-        <div className="ml-bar"><i style={{ width: stPct + '%', background: barColor }} /></div>
+        <div className="ml-bar" role="img" aria-label={`强度 ${st.toFixed(2)}`}><i style={{ width: stPct + '%', background: barColor }} /></div>
         <b>{st.toFixed(2)}</b>
       </div>
       {node.tags && node.tags.length > 0 && (
@@ -436,14 +716,25 @@ function mdToHtml(md) {
 // ---------- 遗忘曲线 SVG ----------
 function CurveChart({ curve }) {
   // 曲线数据：weeks_ago → avg_strength；补画理论艾宾浩斯保留率作对照
-  const W = 560, H = 180, PAD = 40
+  const W = 640, H = 200, PAD = 44
   const pts = (curve || []).filter((c) => c.weeks_ago >= 0 && c.n > 0).slice(0, 5)
-  if (!pts.length) return <div className="ml-empty">还没有可画的曲线 —— 长期记忆积累后再看。</div>
+  if (!pts.length) {
+    return (
+      <div className="ml-curve-empty" role="status">
+        <b>还没有可画的遗忘曲线</b>
+        <span>长期记忆积累后，这里会按创建周显示近 30 天的实际平均强度。</span>
+      </div>
+    )
+  }
   const maxW = Math.max(...pts.map((p) => p.weeks_ago), 4)
   const { maxS } = curveScale(pts)
   const x = (w) => PAD + (w / maxW) * (W - PAD * 2)
   const y = (s) => curveY(s, maxS, H, PAD)
   const actual = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.weeks_ago).toFixed(1)},${y(p.avg_strength).toFixed(1)}`).join(' ')
+  const firstPt = pts[0], lastPt = pts[pts.length - 1]
+  const area = pts.length > 1
+    ? `${actual} L ${x(lastPt.weeks_ago).toFixed(1)},${y(0).toFixed(1)} L ${x(firstPt.weeks_ago).toFixed(1)},${y(0).toFixed(1)} Z`
+    : ''
   const theory = []
   for (let d = 0; d <= maxW * 7; d += 2) {
     const s = Math.exp(-d / 2.5)
@@ -451,29 +742,31 @@ function CurveChart({ curve }) {
   }
   const midS = maxS / 2
   return (
-    <div>
+    <div className="ml-curve-wrap">
       <div className="ml-curve-legend" aria-hidden="true">
         <span><i />实际平均强度</span>
         <span><i className="ml-theory" />理论保留率（同轴按最大强度缩放）</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="ml-curve" role="img" aria-label="遗忘曲线：实际平均强度与理论保留率">
-        <line x1={PAD} y1={H - PAD} x2={W - PAD} y2={H - PAD} stroke="var(--dsw-alias-border-l1, #ddd)" />
-        <line x1={PAD} y1={PAD} x2={PAD} y2={H - PAD} stroke="var(--dsw-alias-border-l1, #ddd)" />
-        <line x1={PAD} y1={y(midS)} x2={W - PAD} y2={y(midS)} stroke="var(--dsw-alias-border-l1, #ddd)" strokeDasharray="2 4" />
-        <path d={theory.join(' ')} fill="none" strokeDasharray="4 3" stroke="var(--dsw-alias-border-l2, #aaa)" strokeWidth="1.2" />
-        <path d={actual} fill="none" stroke="var(--dsw-alias-accent, #2563eb)" strokeWidth="2" />
-        <text x={PAD - 8} y={PAD + 4} fontSize="10" textAnchor="end" fill="var(--dsw-alias-label-secondary, #888)">{Number(maxS.toFixed(1))}</text>
-        <text x={PAD - 8} y={y(midS) + 4} fontSize="9" textAnchor="end" fill="var(--dsw-alias-label-secondary, #888)">{Number(midS.toFixed(1))}</text>
-        <text x={PAD - 8} y={H - PAD + 4} fontSize="10" textAnchor="end" fill="var(--dsw-alias-label-secondary, #888)">0</text>
+        {[maxS, midS, 0].map((s, i) => (
+          <g key={s + '-' + i}>
+            <line x1={PAD} y1={y(s)} x2={W - PAD} y2={y(s)} stroke="var(--ml-border)" strokeDasharray={i === 1 ? '2 4' : undefined} />
+            <text x={PAD - 8} y={y(s) + 4} fontSize="11" textAnchor="end" fill="var(--ml-text-2)">{Number(s.toFixed(1))}</text>
+          </g>
+        ))}
+        <line x1={PAD} y1={PAD} x2={PAD} y2={H - PAD} stroke="var(--ml-border)" />
+        {area && <path d={area} fill="var(--ml-accent-soft)" stroke="none" />}
+        <path d={theory.join(' ')} fill="none" strokeDasharray="4 3" stroke="var(--ml-border-strong)" strokeWidth="1.2" />
+        <path d={actual} fill="none" stroke="var(--ml-accent)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
         {pts.map((p, i) => {
           const first = i === 0
           const last = !first && i === pts.length - 1 && p.weeks_ago >= maxW
           return (
             <g key={p.weeks_ago}>
-              <circle cx={x(p.weeks_ago)} cy={y(p.avg_strength)} r="3.5" fill="var(--dsw-alias-accent, #2563eb)" />
-              <text x={x(p.weeks_ago)} y={H - 8} fontSize="10" textAnchor="middle" fill="var(--dsw-alias-label-secondary, #888)">{p.weeks_ago}周前</text>
-              <text x={x(p.weeks_ago) + (first ? 6 : last ? -6 : 0)} y={y(p.avg_strength) - 8} fontSize="10"
-                textAnchor={first ? 'start' : last ? 'end' : 'middle'} fill="var(--dsw-alias-label-primary, #333)">{p.avg_strength}</text>
+              <circle cx={x(p.weeks_ago)} cy={y(p.avg_strength)} r="4" fill="var(--ml-accent)" stroke="var(--ml-surface)" strokeWidth="1.5" />
+              <text x={x(p.weeks_ago)} y={H - 10} fontSize="11" textAnchor="middle" fill="var(--ml-text-2)">{p.weeks_ago}周前</text>
+              <text x={x(p.weeks_ago) + (first ? 6 : last ? -6 : 0)} y={y(p.avg_strength) - 10} fontSize="11"
+                textAnchor={first ? 'start' : last ? 'end' : 'middle'} fill="var(--ml-text)">{p.avg_strength}</text>
             </g>
           )
         })}
@@ -482,20 +775,73 @@ function CurveChart({ curve }) {
   )
 }
 
+// ---------- 强度分布：单条构成条 + 三段汇总，一眼看出长期记忆强弱比例 ----------
+function StrengthDistribution({ buckets, total }) {
+  const items = [
+    { key: 'high', label: '强', range: '≥ 2', count: Number(buckets?.high) || 0, color: 'var(--ml-ok)' },
+    { key: 'mid', label: '中', range: '0.6–2', count: Number(buckets?.mid) || 0, color: 'var(--ml-warn)' },
+    { key: 'low', label: '弱', range: '< 0.6', count: Number(buckets?.low) || 0, color: 'var(--ml-danger)' },
+  ]
+  const sum = Number(total) || 0
+  return (
+    <div className="ml-strength">
+      <div className="ml-strength-bar" role="img" aria-label={`长期记忆强度分布：强 ${items[0].count} 条，中 ${items[1].count} 条，弱 ${items[2].count} 条`}>
+        {sum > 0
+          ? items.filter((it) => it.count > 0).map((it) => <span key={it.key} style={{ width: pct(it.count, sum), background: it.color }} />)
+          : <span className="ml-strength-empty" />}
+      </div>
+      <div className="ml-strength-legend">
+        {items.map((it) => (
+          <div key={it.key} className="ml-strength-item">
+            <span className="ml-strength-name"><i style={{ background: it.color }} />{it.label}<em>{it.range}</em></span>
+            <b>{it.count}</b><span className="ml-strength-pct">{pct(it.count, sum)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 // ---------- 记忆卡片 ----------
-function MemoryCard({ m, onAct, selectable, onPurge }) {
+function MemoryCard({ m, onAct, selectable, onPurge, quickReview = false, detailed = false }) {
   const [open, setOpen] = useState(false)
   const kindColor = KIND_COLOR[m.kind] || '#6B7280'
+  const showQuick = quickReview && !open && m.status === 'pending'
+  const strength = Number(m.strength) || 0
+  const strengthLevel = strength >= 2 ? 'high' : strength >= 0.6 ? 'mid' : 'low'
   return (
-    <div className="ml-card" data-layer={m.layer} data-status={m.status}>
-      <button type="button" className="ml-card-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="ml-kind-dot" style={{ background: kindColor }} title={KIND_LABEL[m.kind] || m.kind} />
-        <span className="ml-card-title" title={m.title}>{m.title}</span>
-        <span className="ml-card-meta">
-          {m.layer === 'stm' ? <em className="ml-chip ml-chip-stm">短期</em> : <em className="ml-chip" title={'强度 ' + m.strength}>强度 {Number(m.strength).toFixed(2)}</em>}
-          {m.status !== 'active' && <em className={'ml-chip ml-chip-' + m.status}>{STATUS_LABEL[m.status] || m.status}</em>}
-        </span>
-      </button>
+    <div className="ml-card" data-layer={m.layer} data-status={m.status} data-open={open ? '1' : '0'}>
+      <div className="ml-card-head-row">
+        <button type="button" className="ml-card-head" aria-expanded={open} title={open ? '收起内容' : '展开内容'} onClick={() => setOpen(!open)}>
+          <span className="ml-kind-dot" style={{ background: kindColor }} title={KIND_LABEL[m.kind] || m.kind} />
+          {detailed ? (
+            <span className="ml-card-main">
+              <span className="ml-card-title" title={m.title}>{m.title}</span>
+              <span className="ml-card-meta">
+                <em className="ml-chip ml-chip-kind">{KIND_LABEL[m.kind] || m.kind}</em>
+                <em className={m.layer === 'stm' ? 'ml-chip ml-chip-stm' : 'ml-chip'}>{LAYER_LABEL[m.layer] || m.layer}</em>
+                <em className={'ml-chip ml-chip-str ml-str-' + strengthLevel} title={'强度 ' + strength}>强度 {strength.toFixed(2)}</em>
+                {m.status !== 'active' && <em className={'ml-chip ml-chip-' + m.status}>{STATUS_LABEL[m.status] || m.status}</em>}
+              </span>
+            </span>
+          ) : (
+            <>
+              <span className="ml-card-title" title={m.title}>{m.title}</span>
+              <span className="ml-card-meta">
+                {m.layer === 'stm' ? <em className="ml-chip ml-chip-stm">短期</em> : <em className="ml-chip" title={'强度 ' + m.strength}>强度 {Number(m.strength).toFixed(2)}</em>}
+                {m.status !== 'active' && <em className={'ml-chip ml-chip-' + m.status}>{STATUS_LABEL[m.status] || m.status}</em>}
+              </span>
+            </>
+          )}
+          <span className={'ml-card-caret' + (open ? ' ml-open' : '')} aria-hidden="true">▸</span>
+        </button>
+        {showQuick && (
+          <span className="ml-card-quick">
+            <button type="button" onClick={() => onAct('approve', m)} aria-label={`快捷通过 #${m.id}`} title="通过这条待审记忆">通过</button>
+            <button type="button" onClick={() => onAct('reject', m)} aria-label={`快捷驳回 #${m.id}`} title="驳回这条待审记忆">驳回</button>
+          </span>
+        )}
+      </div>
       {open && (
         <div className="ml-card-body">
           <pre className="ml-body">{m.body}</pre>
@@ -515,10 +861,23 @@ function MemoryCard({ m, onAct, selectable, onPurge }) {
                 onPurge(m)
               }}>彻底删除</button>
             )}
-            <span className="ml-dim">#{m.id} · {LAYER_LABEL[m.layer]} · {KIND_LABEL[m.kind] || m.kind} · {SOURCE_LABEL[m.source] || m.source || '—'} · 复习 {m.review_count} 次 · 命中 {m.hits}
-              {m.status === 'deleted' && m.deleted_at ? ` · 删除于 ${String(m.deleted_at).slice(0, 16).replace('T', ' ')}` : ''}
-            </span>
+            {!detailed && (
+              <span className="ml-dim">#{m.id} · {LAYER_LABEL[m.layer]} · {KIND_LABEL[m.kind] || m.kind} · {SOURCE_LABEL[m.source] || m.source || '—'} · 复习 {m.review_count} 次 · 命中 {m.hits}
+                {m.status === 'deleted' && m.deleted_at ? ` · 删除于 ${String(m.deleted_at).slice(0, 16).replace('T', ' ')}` : ''}
+              </span>
+            )}
           </div>
+          {detailed && (
+            <div className="ml-card-foot">
+              <span>#{m.id}</span>
+              <span>{LAYER_LABEL[m.layer]}</span>
+              <span>{KIND_LABEL[m.kind] || m.kind}</span>
+              <span>{SOURCE_LABEL[m.source] || m.source || '—'}</span>
+              <span>复习 {m.review_count} 次</span>
+              <span>命中 {m.hits} 次</span>
+              {m.status === 'deleted' && m.deleted_at ? <span>删除于 {String(m.deleted_at).slice(0, 16).replace('T', ' ')}</span> : null}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -545,6 +904,7 @@ export function App({ t }) {
   const [ov, setOv] = useState(null)
   const [items, setItems] = useState([])
   const [itemsTotal, setItemsTotal] = useState(0)
+  const [listLoading, setListLoading] = useState(false)
   const [reviewItems, setReviewItems] = useState([])
   const [reviewTotal, setReviewTotal] = useState(0)
   const [recycleTotal, setRecycleTotal] = useState(0)
@@ -553,8 +913,11 @@ export function App({ t }) {
   const [reviewFilter, setReviewFilter] = useState({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })
   const [qDraft, setQdraft] = useState('')
   const [reviewGroup, setReviewGroup] = useState('kind')
+  const [collapsedGroups, setCollapsedGroups] = useState({})
   const [graphData, setGraphData] = useState(null)
+  const [graphLoading, setGraphLoading] = useState(false)
   const [persona, setPersona] = useState(null)
+  const [personaLoading, setPersonaLoading] = useState(false)
   const [patrol, setPatrol] = useState(null)
   const [patrolOpen, setPatrolOpen] = useState(false)
   const [queue, setQueue] = useState(null)
@@ -562,6 +925,7 @@ export function App({ t }) {
   const [working, setWorking] = useState([])
   const [selectedNode, setSelectedNode] = useState(null)
   const [cfg, setCfg] = useState(null)
+  const [cfgDirty, setCfgDirty] = useState(false)
   const [pluginInfo, setPluginInfo] = useState(null)
   const [connError, setConnError] = useState('')
   const [paneError, setPaneError] = useState('')
@@ -608,10 +972,12 @@ export function App({ t }) {
   const recycleSeq = useRef(0)
   const loadList = useCallback((append = false) => {
     const seq = ++listSeq.current
+    if (!append) setListLoading(true)
     const p = new URLSearchParams(Object.entries(filter).filter(([, v]) => v))
     p.set('offset', String(listPager.current.requestOffset(append)))
     api('/list?' + p).then((d) => {
       if (seq !== listSeq.current) return // 过期响应（筛选已变/后发请求已到）不覆盖新结果
+      setListLoading(false)
       if (!loadFail(d)) return
       setPaneError('')
       listPager.current.advance(d.items.length)
@@ -638,8 +1004,20 @@ export function App({ t }) {
       setReviewItems((prev) => append ? [...prev, ...d.items] : d.items)
     })
   }, [reviewFilter, loadFail])
-  const loadGraph = useCallback(() => api('/graph').then((d) => loadFail(d) && setGraphData(d)), [loadFail])
-  const loadPersona = useCallback(() => api('/persona').then((d) => loadFail(d) && setPersona(d)), [loadFail])
+  const loadGraph = useCallback(() => {
+    setGraphLoading(true)
+    return api('/graph').then((d) => {
+      setGraphLoading(false)
+      if (loadFail(d)) setGraphData(d)
+    })
+  }, [loadFail])
+  const loadPersona = useCallback(() => {
+    setPersonaLoading(true)
+    return api('/persona').then((d) => {
+      setPersonaLoading(false)
+      if (loadFail(d)) setPersona(d)
+    })
+  }, [loadFail])
   const loadCfg = useCallback(() => api('/config').then((d) => loadFail(d) && setCfg(d)), [loadFail])
   const loadPluginInfo = useCallback(() => api('/plugin-info').then((d) => loadFail(d) && setPluginInfo(d)), [loadFail])
   const loadRecycle = useCallback((append = false) => {
@@ -721,11 +1099,27 @@ export function App({ t }) {
   const saveCfg = async (patch) => {
     const r = await api('/config', { method: 'POST', body: { patch } })
     say(r.ok ? '配置已保存' : '保存失败：' + r.error)
-    loadCfg()
+    await loadCfg()
+    return r
   }
+  // 切换标签前拦截配置页未保存修改；确认后才离开，未确认保持当前页面
+  const switchTab = (id) => {
+    if (id === tab) return
+    if (tab === 'config' && cfgDirty && !window.confirm('配置有未保存的修改，离开后这些修改将丢失。确定离开配置页吗？')) return
+    setTab(id)
+  }
+  useEffect(() => {
+    if (!(tab === 'config' && cfgDirty)) return
+    const onBeforeUnload = (e) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [tab, cfgDirty])
 
   const pendingCount = ov?.totals?.pending ?? 0
   const recycleCount = ov?.totals?.deleted ?? 0
+  const graphNodes = graphData?.nodes || []
+  const graphHasNodes = graphNodes.length > 0
+  const graphKinds = [...new Set(graphNodes.map((n) => n.kind))]
   const jumpList = (patch) => {
     setListQDraft('')
     setFilter({ layer: '', status: '', kind: '', q: '', sort: 'updated_desc', ...patch })
@@ -742,20 +1136,23 @@ export function App({ t }) {
   const clearReview = () => {
     setQdraft('')
     setReviewGroup('kind')
+    setCollapsedGroups({})
     setReviewFilter({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })
   }
   const applyReviewQuery = () => setReviewFilter((f) => ({ ...f, q: qDraft.trim() }))
   const TABS = [
-    ['overview', '概览'], ['list', '记忆'], ['review', `审核${pendingCount ? ` (${pendingCount})` : ''}`],
+    ['overview', '概览'], ['list', '记忆'], ['review', '审核', pendingCount],
     ['persona', '人格'], ['graph', '云图'], ['config', '配置'],
-    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`], ['about', '关于'],
+    ['recycle', '回收站', recycleCount], ['about', '关于'],
   ]
 
   return (
     <div className="ml-root">
-      <div className="ml-tabs">
-        {TABS.map(([id, label]) => (
-          <button key={id} className={'ml-tab' + (tab === id ? ' ml-on' : '')} onClick={() => setTab(id)}>{label}</button>
+      <div className="ml-tabs" role="tablist" aria-label="忆枢页面">
+        {TABS.map(([id, label, count]) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={'ml-tab' + (tab === id ? ' ml-on' : '')} onClick={() => switchTab(id)}>
+            {label}{count ? <span className="ml-tab-count">{count}</span> : null}
+          </button>
         ))}
       </div>
 
@@ -765,7 +1162,7 @@ export function App({ t }) {
           <button onClick={loadOverview}>重试</button>
         </div>
       )}
-      {!!paneError && (
+      {!!paneError && !(tab === 'graph' && !graphData) && (
         <div className="ml-conn-error" role="alert">
           <span>当前页加载失败：{paneError}。数据还在，可重试。</span>
           <button onClick={() => {
@@ -780,29 +1177,32 @@ export function App({ t }) {
       )}
 
       {tab === 'overview' && ov && (
-        <div className="ml-pane">
+        <div className="ml-pane ml-overview">
+          <div className="ml-page-head">
+            <div className="ml-page-title"><b>概览</b><span className="ml-page-sub">记忆健康、夜巡队列与今日工作记忆</span></div>
+          </div>
           <div className="ml-stats">
-            <button type="button" className="ml-stat ml-stat-btn" title="查看长期记忆" onClick={() => jumpList({ layer: 'ltm', status: 'active' })}><b>{ov.totals.ltmActive}</b><span>长期记忆</span></button>
-            <button type="button" className="ml-stat ml-stat-btn" title="查看短期记忆" onClick={() => jumpList({ layer: 'stm', status: 'active' })}><b>{ov.totals.stmActive}</b><span>短期记忆</span></button>
-            <button type="button" className="ml-stat ml-stat-btn" title="去审核中心" onClick={() => setTab('review')}><b>{ov.totals.pending}</b><span>待审核</span></button>
-            <div className="ml-stat"><b>{ov.due}</b><span>待复习（到期）</span></div>
-            <button type="button" className="ml-stat ml-stat-btn" title="查看沉睡记忆" onClick={() => jumpList({ status: 'sleeping' })}><b>{ov.totals.sleeping}</b><span>沉睡中</span></button>
+            <button type="button" className="ml-stat ml-stat-btn" title="查看长期记忆" onClick={() => jumpList({ layer: 'ltm', status: 'active' })}><span className="ml-stat-label">长期记忆</span><b>{ov.totals.ltmActive}</b><span className="ml-stat-meta">查看列表<i aria-hidden="true">→</i></span></button>
+            <button type="button" className="ml-stat ml-stat-btn" title="查看短期记忆" onClick={() => jumpList({ layer: 'stm', status: 'active' })}><span className="ml-stat-label">短期记忆</span><b>{ov.totals.stmActive}</b><span className="ml-stat-meta">查看列表<i aria-hidden="true">→</i></span></button>
+            <button type="button" className="ml-stat ml-stat-btn" title="去审核中心" onClick={() => setTab('review')}><span className="ml-stat-label">待审核</span><b>{ov.totals.pending}</b><span className="ml-stat-meta">去审核中心<i aria-hidden="true">→</i></span></button>
+            <div className="ml-stat ml-stat-static" title="到期需复习的长期记忆数量"><span className="ml-stat-label">待复习（到期）</span><b>{ov.due}</b><span className="ml-stat-meta">到期需复习</span></div>
+            <button type="button" className="ml-stat ml-stat-btn" title="查看沉睡记忆" onClick={() => jumpList({ status: 'sleeping' })}><span className="ml-stat-label">沉睡中</span><b>{ov.totals.sleeping}</b><span className="ml-stat-meta">查看列表<i aria-hidden="true">→</i></span></button>
           </div>
-          <div className="ml-panel">
-            <div className="ml-panel-head"><span>记忆强度分布（长期）</span><button onClick={runSweep}>立即清扫</button></div>
-            <div className="ml-bars">
-              <div className="ml-bar-row"><span>强 (≥2)</span><div className="ml-bar"><i style={{ width: pct(ov.strengthBuckets.high, ov.totals.ltmActive), background: '#10B981' }} /></div><b>{ov.strengthBuckets.high}</b></div>
-              <div className="ml-bar-row"><span>中 (0.6–2)</span><div className="ml-bar"><i style={{ width: pct(ov.strengthBuckets.mid, ov.totals.ltmActive), background: '#F59E0B' }} /></div><b>{ov.strengthBuckets.mid}</b></div>
-              <div className="ml-bar-row"><span>弱 (&lt;0.6)</span><div className="ml-bar"><i style={{ width: pct(ov.strengthBuckets.low, ov.totals.ltmActive), background: '#EF4444' }} /></div><b>{ov.strengthBuckets.low}</b></div>
+          <div className="ml-overview-grid">
+            <div className="ml-overview-col ml-overview-left">
+              <div className="ml-panel ml-health-panel">
+                <div className="ml-panel-head"><span>记忆强度分布（长期）</span><button onClick={runSweep}>立即清扫</button></div>
+                <StrengthDistribution buckets={ov.strengthBuckets} total={ov.totals.ltmActive} />
+              </div>
+              <div className="ml-panel ml-curve-panel">
+                <div className="ml-panel-head"><span>遗忘曲线（近 30 天实际强度）</span><span className="ml-panel-sub">按创建周 · 最多显示 5 周</span></div>
+                <CurveChart curve={ov.curve} />
+              </div>
             </div>
-          </div>
-          <div className="ml-panel">
-            <div className="ml-panel-head"><span>遗忘曲线（近 30 天实际强度）</span></div>
-            <CurveChart curve={ov.curve} />
-          </div>
-          <div className="ml-panel">
-            <div className="ml-panel-head">
-              <span>夜巡 · {patrol?.latest?.day || '还没有报告'}</span>
+            <div className="ml-overview-col ml-overview-right">
+              <div className="ml-panel ml-patrol-panel">
+                <div className="ml-panel-head">
+                  <span>夜巡 · {patrol?.latest?.day || '还没有报告'}</span>
               <span className="ml-graph-tools">
                 {patrol?.latest && <button onClick={() => setPatrolOpen(!patrolOpen)}>{patrolOpen ? '收起' : '查看报告'}</button>}
                 <button onClick={async () => { if (!queueOpen) loadQueue(); setQueueOpen(!queueOpen) }}>{queueOpen ? '收起队列' : '处理队列'}</button>
@@ -814,16 +1214,15 @@ export function App({ t }) {
                 <div className="ml-hint">{patrol.latest.summary}</div>
                 {patrolOpen && <pre className="ml-patrol">{patrol.content}</pre>}
               </>
-              : <div className="ml-empty">每天 18 点后自动生成（也可以点「立即夜巡」）</div>}
-          </div>
-          {queueOpen && queue && (
-            <div className="ml-panel">
-              <div className="ml-panel-head">
-                <span>夜巡队列 · 可直接处理{queue.truncated ? `（只扫最近 ${queue.scanLimit} 条）` : ''}</span>
-                <button onClick={loadQueue}>刷新</button>
-              </div>
+              : <div className="ml-empty-state ml-empty-compact">每天 18 点后自动生成（也可以点「立即夜巡」）</div>}
+            {queueOpen && queue && (
+              <div className="ml-overview-subsection ml-queue-section">
+                <div className="ml-panel-head ml-subhead">
+                  <span>夜巡队列 · 可直接处理{queue.truncated ? `（只扫最近 ${queue.scanLimit} 条）` : ''}</span>
+                  <button onClick={loadQueue}>刷新</button>
+                </div>
               {!queue.neverHit.length && !queue.dups.length && !queue.conflicts.length && !queue.fading.length && !queue.unclassified.length
-                ? <div className="ml-empty">队列是空的 ✓</div>
+                ? <div className="ml-empty-state ml-empty-compact">队列是空的 ✓</div>
                 : <>
                   {!!queue.neverHit.length && <>
                     <div className="ml-q-sec">久未命中（{queue.neverHit.length}）· 没被用过的记忆</div>
@@ -896,12 +1295,15 @@ export function App({ t }) {
                     ))}
                   </>}
                 </>}
-            </div>
-          )}
-          {!!working.length && (
-            <div className="ml-panel">
-              <div className="ml-panel-head"><span>待办 / 承诺（工作记忆）</span></div>
-              {working.map((w) => (
+              </div>
+            )}
+              </div>
+              <div className="ml-panel ml-working-panel">
+                <div className="ml-panel-head">
+                  <span>待办 / 承诺（工作记忆）</span>
+                  {!!working.length && <span className="ml-panel-sub">{working.length} 条未完成</span>}
+                </div>
+                {working.length ? working.map((w) => (
                 <div key={w.id} className="ml-working-row">
                   <span className="ml-working-main">
                     {w.suggested ? <em className="ml-chip ml-chip-pending">建议</em> : null}
@@ -917,69 +1319,119 @@ export function App({ t }) {
                       : <button onClick={async () => { const r = await api('/working', { method: 'POST', body: { action: 'complete', text: w.text } }); say(r.ok ? '已标记完成' : '操作失败：' + (r.error || '未知错误')); loadWorking() }}>完成</button>}
                   </span>
                 </div>
-              ))}
+                )) : <div className="ml-empty-state ml-empty-compact">暂无待办或承诺。</div>}
+              </div>
             </div>
-          )}
+          </div>
         </div>
       )}
 
       {tab === 'list' && (
-        <div className="ml-pane">
-          <div className="ml-filter">
-            <input
-              placeholder="搜索标题或正文…" aria-label="搜索记忆"
-              value={listQDraft} onChange={(e) => setListQDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') applyListQuery() }}
-            />
-            <select aria-label="按层次筛选" value={filter.layer} onChange={(e) => setFilter({ ...filter, layer: e.target.value })}>
-              <option value="">全部层次</option><option value="ltm">长期</option><option value="stm">短期</option>
-            </select>
-            <select aria-label="按状态筛选" value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}>
-              <option value="">全部（不含回收站）</option><option value="active">生效</option><option value="pending">待审</option>
-              <option value="sleeping">沉睡</option><option value="rejected">已驳回</option>
-            </select>
-            <select aria-label="按类型筛选" value={filter.kind} onChange={(e) => setFilter({ ...filter, kind: e.target.value })}>
-              <option value="">全部类型</option>
-              {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-            <select aria-label="排序方式" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>
-              {LIST_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-            </select>
-            <button type="button" onClick={applyListQuery}>查询</button>
-            {listFilterActive && <button type="button" onClick={clearList}>清除筛选</button>}
-            <span className="ml-dim">{listFilterActive ? '筛选后 ' : ''}共 {itemsTotal} 条记忆</span>
+        <div className="ml-pane ml-list-pane">
+          <div className="ml-page-head">
+            <div className="ml-page-title"><b>记忆</b><span className="ml-page-sub">浏览、检索、筛选与复习全部记忆</span></div>
           </div>
-          {items.length ? items.map((m) => (
-            <MemoryCard key={m.id} m={m} selectable onAct={(a, mm) => a === 'reinforce' ? onReinforce(mm) : act(a, mm)} />
-          )) : <div className="ml-empty">{listFilterActive ? '没有匹配筛选条件的记忆' : '记忆库是空的'}</div>}
-          {itemsTotal > items.length && (
-            <div className="ml-hint">显示 {items.length} / 共 {itemsTotal} 条（已截断）
-              <button onClick={() => loadList(true)}>加载更多</button></div>
+          <div className="ml-list-toolbar">
+            <div className="ml-list-search">
+              <input
+                placeholder="搜索标题或正文…" aria-label="搜索记忆"
+                value={listQDraft} onChange={(e) => setListQDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') applyListQuery() }}
+              />
+            </div>
+            <div className="ml-list-filters">
+              <select aria-label="按层次筛选" value={filter.layer} onChange={(e) => setFilter({ ...filter, layer: e.target.value })}>
+                <option value="">全部层次</option><option value="ltm">长期</option><option value="stm">短期</option>
+              </select>
+              <select aria-label="按状态筛选" value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}>
+                <option value="">全部（不含回收站）</option><option value="active">生效</option><option value="pending">待审</option>
+                <option value="sleeping">沉睡</option><option value="rejected">已驳回</option>
+              </select>
+              <select aria-label="按类型筛选" value={filter.kind} onChange={(e) => setFilter({ ...filter, kind: e.target.value })}>
+                <option value="">全部类型</option>
+                {Object.entries(KIND_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              <select aria-label="排序方式" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>
+                {LIST_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+              </select>
+            </div>
+            <div className="ml-list-toolbar-meta">
+              {listFilterActive && <button type="button" onClick={clearList}>清除筛选</button>}
+              <span className="ml-list-count">{listFilterActive ? '筛选后 ' : '共 '}{itemsTotal} 条记忆</span>
+            </div>
+          </div>
+          {listLoading ? (
+            <div className="ml-list-loading" role="status" aria-live="polite" aria-busy="true">
+              <span>正在读取记忆…</span>
+              <div className="ml-list-grid">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="ml-card ml-card-skeleton" aria-hidden="true">
+                    <span className="ml-skeleton-line ml-skeleton-title" />
+                    <span className="ml-skeleton-line" />
+                    <span className="ml-skeleton-line ml-skeleton-short" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : paneError && !items.length ? (
+            <div className="ml-empty-state"><b>暂时读不到记忆列表</b><span>本地服务可能尚未就绪，请使用上方「重试」。</span></div>
+          ) : items.length ? (
+            <div className="ml-list-grid">
+              {items.map((m) => (
+                <MemoryCard key={m.id} m={m} selectable detailed onAct={(a, mm) => a === 'reinforce' ? onReinforce(mm) : act(a, mm)} />
+              ))}
+            </div>
+          ) : (
+            <div className="ml-empty-state">
+              <b>{listFilterActive ? '没有匹配筛选条件的记忆' : '记忆库是空的'}</b>
+              <span>{listFilterActive ? '试试清空关键词或放宽筛选条件。' : '去「配置」开启自动捕获，或让助手通过 memory_write 写入第一条记忆。'}</span>
+              {listFilterActive
+                ? <button type="button" onClick={clearList}>清除筛选</button>
+                : <button type="button" onClick={() => setTab('config')}>去配置</button>}
+            </div>
+          )}
+          {itemsTotal > items.length && !listLoading && !paneError && (
+            <div className="ml-list-more">
+              <span>已显示 {items.length} / 共 {itemsTotal} 条</span>
+              <button type="button" onClick={() => loadList(true)}>加载更多</button>
+            </div>
           )}
         </div>
       )}
 
       {tab === 'recycle' && (
         <div className="ml-pane">
-          <div className="ml-recycle-head">
-            <div className="ml-hint">回收站里的记忆还没被真正删掉 —— 点「恢复」会回到删除前的状态（沉睡过的回沉睡，否则回生效）；点「彻底删除」或「清空回收站」才会永久移除，无法恢复。</div>
+          <div className="ml-page-head">
+            <div className="ml-page-title"><b>回收站</b><span className="ml-page-sub">{recycleTotal ? `共 ${recycleTotal} 条已删除记忆` : '已删除记忆暂存处'}</span></div>
             {(recycleItems.length > 0 || recycleTotal > 0) && (
               <button type="button" className="ml-danger" onClick={purgeAllRecycle}>清空回收站</button>
             )}
           </div>
+          <div className="ml-recycle-head">
+            <div className="ml-hint">回收站里的记忆还没被真正删掉 —— 点「恢复」会回到删除前的状态（沉睡过的回沉睡，否则回生效）；点「彻底删除」或「清空回收站」才会永久移除，无法恢复。</div>
+          </div>
           {recycleItems.length ? recycleItems.map((m) => (
             <MemoryCard key={m.id} m={m} onAct={act} onPurge={purgeOne} />
-          )) : <div className="ml-empty">回收站是空的 ✓</div>}
+          )) : (
+            <div className="ml-empty-state">
+              <b>回收站是空的</b>
+              <span>删除的记忆会先停在这里，可恢复或彻底删除。</span>
+            </div>
+          )}
           {recycleTotal > recycleItems.length && (
-            <div className="ml-hint">显示 {recycleItems.length} / 共 {recycleTotal} 条（已截断）
-              <button onClick={() => loadRecycle(true)}>加载更多</button></div>
+            <div className="ml-list-more">
+              <span>已显示 {recycleItems.length} / 共 {recycleTotal} 条</span>
+              <button type="button" onClick={() => loadRecycle(true)}>加载更多</button>
+            </div>
           )}
         </div>
       )}
 
       {tab === 'review' && (
         <div className="ml-pane">
-          <div className="ml-hint">长期记忆写入与晋升都要过这里：通过 → 生效参与召回；驳回 → 进已驳回（可重新提交）。</div>
+          <div className="ml-page-head">
+            <div className="ml-page-title"><b>审核中心</b><span className="ml-page-sub">长期记忆写入与晋升都要过这里：通过 → 生效参与召回；驳回 → 进已驳回（可重新提交）</span></div>
+          </div>
           <div className="ml-filter">
             <input
               placeholder="搜索待审标题或正文…" aria-label="搜索待审记忆"
@@ -1019,103 +1471,222 @@ export function App({ t }) {
           </div>
           {reviewItems.length
             ? (reviewGroup === 'kind'
-              ? groupByKind(reviewItems).map(([kind, items]) => (
-                <div className="ml-kind-group" key={kind}>
-                  <div className="ml-kind-group-head">
-                    <span className="ml-kind-dot" style={{ background: KIND_COLOR[kind] || '#6B7280' }} />
-                    <b>{KIND_LABEL[kind] || kind}</b>
-                    <span>{items.length} 条待审</span>
+              ? groupByKind(reviewItems).map(([kind, items]) => {
+                const collapsed = !!collapsedGroups[kind]
+                return (
+                  <div className={'ml-kind-group' + (collapsed ? ' ml-group-collapsed' : '')} key={kind}>
+                    <button type="button" className="ml-kind-group-head" aria-expanded={!collapsed}
+                      title={collapsed ? `展开${KIND_LABEL[kind] || kind}待审记忆` : `折叠${KIND_LABEL[kind] || kind}待审记忆`}
+                      onClick={() => setCollapsedGroups((prev) => ({ ...prev, [kind]: !prev[kind] }))}>
+                      <span className={'ml-kind-caret' + (collapsed ? ' ml-collapsed' : '')} aria-hidden="true">▸</span>
+                      <span className="ml-kind-dot" style={{ background: KIND_COLOR[kind] || '#6B7280' }} />
+                      <b>{KIND_LABEL[kind] || kind}</b>
+                      <span className="ml-kind-count">{items.length} 条待审{collapsed ? ' · 已折叠' : ''}</span>
+                    </button>
+                    {!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}
                   </div>
-                  {items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} />)}
-                </div>
-              ))
+                )
+              })
               : (
                 <div className="ml-kind-group">
-                  <div className="ml-kind-group-head">
-                    <span className="ml-kind-dot" style={{ background: 'var(--dsw-alias-accent, #2563eb)' }} />
+                  <div className="ml-kind-group-head ml-kind-group-flat">
+                    <span className="ml-kind-dot" style={{ background: 'var(--ml-accent)' }} />
                     <b>按当前排序</b>
-                    <span>{reviewItems.length} 条待审</span>
+                    <span className="ml-kind-count">{reviewItems.length} 条待审</span>
                   </div>
-                  {reviewItems.map((m) => <MemoryCard key={m.id} m={m} onAct={act} />)}
+                  {reviewItems.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}
                 </div>
               ))
-            : <div className="ml-empty">{reviewFilterActive ? '没有匹配筛选条件的待审记忆' : '审核队列是空的 ✓'}</div>}
+            : (
+              <div className="ml-empty-state">
+                <b>{reviewFilterActive ? '没有匹配筛选条件的待审记忆' : '审核队列是空的'}</b>
+                <span>{reviewFilterActive ? '试试清空关键词或放宽筛选条件。' : '新的长期记忆或短期晋升会出现在这里；通过后才会参与召回。'}</span>
+                {reviewFilterActive && <button type="button" onClick={clearReview}>清除筛选</button>}
+              </div>
+            )}
           {reviewTotal > reviewItems.length && (
-            <div className="ml-hint">显示 {reviewItems.length} / 共 {reviewTotal} 条待审（已截断{reviewGroup === 'kind' ? '，分组计数为已加载部分' : ''}）
-              <button onClick={() => loadReview(true)}>加载更多</button></div>
+            <div className="ml-list-more">
+              <span>已显示 {reviewItems.length} / 共 {reviewTotal} 条待审{reviewGroup === 'kind' ? '（分组计数为已加载部分）' : ''}</span>
+              <button type="button" onClick={() => loadReview(true)}>加载更多</button>
+            </div>
           )}
         </div>
       )}
 
-      {tab === 'persona' && persona && (
-        <div className="ml-pane">
-          <div className="ml-panel-head">
-            <span>当前画像 {persona.current ? (persona.current.exact ? `（快照 ${persona.current.createdAt.slice(0, 10)}）` : '（实时聚合，尚未快照）') : ''}</span>
-            <button onClick={synthesize}>立即合成</button>
-          </div>
-          {persona.current
-            ? <div className="ml-md" dangerouslySetInnerHTML={{ __html: mdToHtml(persona.current.content) }} />
-            : <div className="ml-empty">还没有画像 —— 等长期记忆里出现特质/偏好/目标类内容后合成。</div>}
-          {(!!persona.evidence?.length || !!persona.excludedEvidence?.length) && (
-            <div className="ml-panel">
-              <div className="ml-panel-head"><span>画像证据（{persona.evidence?.length || 0} 条在用）</span></div>
-              {(persona.evidence || []).map((e) => (
-                <div key={e.id} className="ml-q-row">
-                  <span className="ml-q-id">#{e.id}</span>
-                  <span className="ml-q-title">{e.title}</span>
-                  <span className="ml-q-meta">{KIND_LABEL[e.kind] || e.kind} · 强度 {Number(e.strength).toFixed(2)}</span>
-                  <span className="ml-q-actions">
-                    <button onClick={async () => {
-                      const r = await api('/persona/exclude', { method: 'POST', body: { id: e.id } })
-                      say(r.ok ? '已从画像排除' : '操作失败：' + (r.error || '未知错误')); loadPersona()
-                    }}>否定这条</button>
+      {tab === 'persona' && (
+        <div className="ml-pane ml-persona-pane">
+          {personaLoading && !persona ? (
+            <div className="ml-persona-loading" role="status" aria-live="polite" aria-busy="true">
+              <span className="ml-graph-spinner" aria-hidden="true" />
+              <div><b>正在读取人格画像…</b><span>加载当前画像、证据与历史快照</span></div>
+            </div>
+          ) : !persona ? (
+            <div className="ml-empty-state">
+              <b>{paneError ? '暂时读不到人格画像' : '还没有画像'}</b>
+              <span>{paneError ? '本地服务尚未就绪，请使用上方「重试」。' : '等长期记忆里出现特质/偏好/目标类内容后合成，或点下方按钮立即合成。'}</span>
+              {!paneError && <button type="button" onClick={synthesize}>立即合成</button>}
+            </div>
+          ) : (
+            <>
+              <div className="ml-page-head ml-persona-head">
+                <div className="ml-page-title">
+                  <b>人格画像</b>
+                  <span className="ml-page-sub ml-persona-head-meta">
+                    {persona.current
+                      ? (persona.current.exact ? `当前快照 · ${fmtStamp(persona.current.createdAt)}` : '实时聚合 · 尚未保存快照')
+                      : '暂无当前画像'}
+                    {persona.timeline?.length ? ` · 历史 ${persona.timeline.length} 版` : ''}
                   </span>
                 </div>
-              ))}
-              {!!persona.excludedEvidence?.length && (
-                <>
-                  <div className="ml-q-sec">已排除（{persona.excludedEvidence.length}）· 不参与下次合成</div>
-                  {persona.excludedEvidence.map((e) => (
-                    <div key={e.id} className="ml-q-row">
-                      <span className="ml-q-id">#{e.id}</span>
-                      <span className="ml-q-title">{e.title}</span>
-                      <span className="ml-q-actions">
-                        <button onClick={async () => {
-                          const r = await api('/persona/exclude', { method: 'POST', body: { id: e.id, exclude: false } })
-                          say(r.ok ? '已恢复' : '操作失败：' + (r.error || '未知错误')); loadPersona()
-                        }}>恢复</button>
-                      </span>
+                <button type="button" onClick={synthesize}>立即合成</button>
+              </div>
+              <div className="ml-persona-grid">
+                <div className="ml-persona-col">
+                  <div className="ml-panel ml-persona-current">
+                    <div className="ml-panel-head">
+                      <span>当前画像</span>
+                      {persona.current && <span className="ml-panel-sub">{persona.current.exact ? '快照版本' : '实时聚合'}</span>}
                     </div>
-                  ))}
-                </>
-              )}
-            </div>
-          )}
-          {!!persona.timeline?.length && (
-            <>
-              <div className="ml-panel-head" style={{ marginTop: 14 }}><span>成长时间线（{persona.timeline.length} 版）</span></div>
-              <div className="ml-timeline">
-                {persona.timeline.map((s) => (
-                  <div key={s.id} className="ml-snap" role="button" tabIndex={0} onClick={async () => {
-                    const d = await api('/persona/snapshot?id=' + s.id)
-                    if (d.ok) setPersona((p) => ({ ...p, viewing: d.snapshot, viewingEvidence: d.evidence || [] }))
-                    else say('打开快照失败：' + (d.error || '未知错误'))
-                  }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click() } }}>
-                    <b>v{persona.timeline.length - persona.timeline.indexOf(s)} · {s.created_at.slice(0, 16).replace('T', ' ')}</b>
-                    <span>{s.trigger} · 素材 {s.memory_count} 条 · {s.summary.slice(0, 40)}…</span>
+                    {persona.current ? (
+                      <div className="ml-md" dangerouslySetInnerHTML={{ __html: mdToHtml(persona.current.content) }} />
+                    ) : (
+                      <div className="ml-empty-state ml-empty-compact">
+                        <b>还没有画像</b>
+                        <span>等长期记忆里出现特质/偏好/目标类内容后，点「立即合成」生成第一版画像。</span>
+                      </div>
+                    )}
                   </div>
-                ))}
+                  <div className="ml-panel ml-persona-evidence">
+                    <div className="ml-panel-head">
+                      <span>画像证据</span>
+                      <span className="ml-panel-sub">{persona.evidence?.length || 0} 条在用{persona.excludedEvidence?.length ? ` · ${persona.excludedEvidence.length} 条已排除` : ''}</span>
+                    </div>
+                    {persona.evidence?.length ? (
+                      <div className="ml-evidence-list">
+                        {persona.evidence.map((e) => (
+                          <div key={e.id} className="ml-evidence-item">
+                            <div className="ml-evidence-main">
+                              <span className="ml-q-id">#{e.id}</span>
+                              <span className="ml-q-title" title={e.title}>{e.title}</span>
+                              <span className="ml-evidence-meta">
+                                <em className="ml-chip ml-chip-kind">{KIND_LABEL[e.kind] || e.kind}</em>
+                                <em className={'ml-chip ' + strengthChipClass(e.strength)}>强度 {Number(e.strength).toFixed(2)}</em>
+                              </span>
+                            </div>
+                            <span className="ml-q-actions">
+                              <button type="button" onClick={async () => {
+                                const r = await api('/persona/exclude', { method: 'POST', body: { id: e.id } })
+                                say(r.ok ? '已从画像排除' : '操作失败：' + (r.error || '未知错误')); loadPersona()
+                              }}>否定这条</button>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="ml-empty-state ml-empty-compact">
+                        <b>当前没有参与合成的证据</b>
+                        <span>长期记忆里出现特质、偏好或目标类内容后，会自动列在这里。</span>
+                      </div>
+                    )}
+                    {!!persona.excludedEvidence?.length && (
+                      <details className="ml-evidence-excluded">
+                        <summary>已排除（{persona.excludedEvidence.length}）· 不参与下次合成</summary>
+                        {persona.excludedEvidence.map((e) => (
+                          <div key={e.id} className="ml-evidence-item">
+                            <div className="ml-evidence-main">
+                              <span className="ml-q-id">#{e.id}</span>
+                              <span className="ml-q-title" title={e.title}>{e.title}</span>
+                              <span className="ml-evidence-meta"><em className="ml-chip ml-chip-kind">{KIND_LABEL[e.kind] || e.kind}</em></span>
+                            </div>
+                            <span className="ml-q-actions">
+                              <button type="button" onClick={async () => {
+                                const r = await api('/persona/exclude', { method: 'POST', body: { id: e.id, exclude: false } })
+                                say(r.ok ? '已恢复' : '操作失败：' + (r.error || '未知错误')); loadPersona()
+                              }}>恢复</button>
+                            </span>
+                          </div>
+                        ))}
+                      </details>
+                    )}
+                  </div>
+                </div>
+                <div className="ml-persona-col">
+                  <div className="ml-panel ml-persona-timeline-panel">
+                    <div className="ml-panel-head">
+                      <span>成长时间线</span>
+                      <span className="ml-panel-sub">{persona.timeline?.length || 0} 版快照</span>
+                    </div>
+                    {persona.timeline?.length ? (
+                      <div className="ml-timeline">
+                        {persona.timeline.map((s, idx) => {
+                          const version = persona.timeline.length - idx
+                          const selected = persona.viewing?.id === s.id
+                          const isCurrent = !!(persona.current?.exact && persona.current.id === s.id)
+                          return (
+                            <div key={s.id} className={'ml-snap' + (selected ? ' ml-snap-on' : '')} role="button" tabIndex={0} aria-pressed={selected}
+                              onClick={async () => {
+                                const d = await api('/persona/snapshot?id=' + s.id)
+                                if (d.ok) setPersona((p) => ({ ...p, viewing: d.snapshot, viewingEvidence: d.evidence || [] }))
+                                else say('打开快照失败：' + (d.error || '未知错误'))
+                              }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click() } }}>
+                              <div className="ml-snap-top">
+                                <span className="ml-snap-version">v{version}</span>
+                                <b className="ml-snap-time">{fmtStamp(s.created_at)}</b>
+                                {isCurrent && <em className="ml-chip ml-str-high">当前</em>}
+                              </div>
+                              <div className="ml-snap-sub">
+                                <em className="ml-chip ml-chip-kind">{PERSONA_TRIGGER_LABEL[s.trigger] || s.trigger || '未知来源'}</em>
+                                <span>素材 {s.memory_count} 条</span>
+                              </div>
+                              <p className="ml-snap-summary" title={s.summary}>{s.summary || '（无摘要）'}</p>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <div className="ml-empty-state ml-empty-compact">
+                        <b>还没有快照历史</b>
+                        <span>点「立即合成」后，当前画像会保存为第一版快照，之后的每一次变化都会留在这里。</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
               {persona.viewing && (
                 <div className="ml-md ml-snap-view">
-                  <div className="ml-panel-head"><span>历史快照 #{persona.viewing.id}</span><button onClick={() => setPersona((p) => ({ ...p, viewing: null }))}>关闭</button></div>
+                  <div className="ml-snap-view-head">
+                    <div>
+                      <b>历史快照 #{persona.viewing.id}</b>
+                      <span className="ml-snap-view-meta">
+                        {fmtStamp(persona.viewing.created_at) || '时间未知'} · {PERSONA_TRIGGER_LABEL[persona.viewing.trigger] || persona.viewing.trigger || '未知来源'}
+                        {typeof persona.viewing.memory_count === 'number' ? ` · 素材 ${persona.viewing.memory_count} 条` : ''}
+                      </span>
+                    </div>
+                    <button type="button" onClick={() => setPersona((p) => ({ ...p, viewing: null }))}>关闭</button>
+                  </div>
                   {persona.current && (() => {
                     const d = diffLines(persona.viewing.content, persona.current.content)
+                    const same = !d.added.length && !d.removed.length
                     return (
                       <div className="ml-diff">
-                        <div>与当前版本的差异：新增 {d.added.length} 行 · 消失 {d.removed.length} 行</div>
-                        {d.added.slice(0, 5).map((l, i) => <div key={'a' + i} className="ml-diff-add">+ {l}</div>)}
-                        {d.removed.slice(0, 5).map((l, i) => <div key={'r' + i} className="ml-diff-del">− {l}</div>)}
+                        <div className="ml-diff-head">
+                          <b>与当前版本的差异</b>
+                          <span className="ml-diff-counts">
+                            <em className="ml-diff-add">新增 {d.added.length} 行</em>
+                            <em className="ml-diff-del">消失 {d.removed.length} 行</em>
+                          </span>
+                        </div>
+                        {same
+                          ? <div className="ml-diff-same">与当前版本内容一致。</div>
+                          : (
+                            <>
+                              {d.added.slice(0, 5).map((l, i) => <div key={'a' + i} className="ml-diff-add">+ {l}</div>)}
+                              {d.removed.slice(0, 5).map((l, i) => <div key={'r' + i} className="ml-diff-del">− {l}</div>)}
+                              {(d.added.length > 5 || d.removed.length > 5) && (
+                                <div className="ml-diff-more">仅显示前 5 行变化（共新增 {d.added.length} · 消失 {d.removed.length}）。</div>
+                              )}
+                            </>
+                          )}
                       </div>
                     )
                   })()}
@@ -1128,7 +1699,7 @@ export function App({ t }) {
                           <span className="ml-q-title">{e.title}</span>
                           <span className="ml-q-meta">
                             {KIND_LABEL[e.kind] || e.kind} · {SOURCE_LABEL[e.source] || e.source || '—'} · 强度 {Number(e.strength).toFixed(2)}
-                            {' · '}命中 {e.hits} · 确认 {e.confirmed} 次{e.lastReview ? ` · 复习于 ${String(e.lastReview).slice(0, 10)}` : ''}
+                            {' · '}命中 {e.hits} · 确认 {e.confirmed} 次{e.lastReview ? ` · 复习于 ${fmtDate(e.lastReview)}` : ''}
                           </span>
                         </div>
                       ))}
@@ -1143,32 +1714,75 @@ export function App({ t }) {
       )}
 
       {tab === 'graph' && (
-        <div className="ml-pane">
-          <div className="ml-panel-head">
-            <span>记忆星云 · {graphData?.nodes?.length ?? 0} 节点{graphData?.truncated ? `（共 ${graphData.totalNodes} 条，仅显示强度最高的 ${graphData.nodes.length} 条）` : ''}</span>
+        <div className="ml-pane ml-graph-pane">
+          <div className="ml-page-head">
+            <div className="ml-page-title">
+              <b>记忆星云</b>
+              {graphData ? <span className="ml-page-sub">· {graphNodes.length} 节点{graphData.truncated ? `（共 ${graphData.totalNodes} 条，仅显示强度最高的 ${graphNodes.length} 条）` : ''}</span> : null}
+            </div>
             <span className="ml-graph-tools">
-              <button className={autoRotate ? 'ml-tgl-on' : ''} onClick={() => setAutoRotate(!autoRotate)}>{autoRotate ? '◉ 自转' : '○ 自转'}</button>
-              <button className={showLabels ? 'ml-tgl-on' : ''} onClick={() => setShowLabels(!showLabels)}>{showLabels ? '◉ 标签' : '○ 标签'}</button>
-              <button type="button" onClick={() => setGraphReset((n) => n + 1)} title="回到默认视角与缩放（也可双击画布空白处）">重置视角</button>
-              <button onClick={() => setGraphFull(true)}>放大查看</button>
+              <button type="button" className={autoRotate ? 'ml-tgl-on' : ''} aria-pressed={autoRotate} disabled={!graphHasNodes} onClick={() => setAutoRotate(!autoRotate)}>{autoRotate ? '◉ 自转' : '○ 自转'}</button>
+              <button type="button" className={showLabels ? 'ml-tgl-on' : ''} aria-pressed={showLabels} disabled={!graphHasNodes} onClick={() => setShowLabels(!showLabels)}>{showLabels ? '◉ 标签' : '○ 标签'}</button>
+              <button type="button" disabled={!graphHasNodes} onClick={() => setGraphReset((n) => n + 1)} title="回到默认视角与缩放（也可双击画布空白处）">重置视角</button>
+              <button type="button" disabled={!graphHasNodes} onClick={() => setGraphFull(true)}>放大查看</button>
             </span>
           </div>
-          <div className="ml-graph-wrap ml-graph-nebula" style={{ height: 500 }} role="region" aria-label="记忆星云图（下方提供节点列表键盘入口）">
-            <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} paused={graphFull} resetSignal={graphReset} />
-            {selectedNode && (
-              <NodeInfoCard
-                node={selectedNode}
-                neighbors={graphData?.edges ? graphData.edges.filter((e) => e.a === selectedNode.id || e.b === selectedNode.id).length : 0}
-                onClose={() => setSelectedNode(null)}
-              />
+          <div className="ml-graph-wrap ml-graph-nebula ml-graph-main" role="region" aria-label="记忆星云图（下方提供节点列表键盘入口）">
+            {graphLoading && !graphData ? (
+              <div className="ml-graph-state ml-graph-loading" role="status" aria-live="polite" aria-busy="true">
+                <span className="ml-graph-spinner" aria-hidden="true" />
+                <b>正在绘制记忆星云…</b>
+                <span>正在读取节点与关联关系</span>
+              </div>
+            ) : paneError && !graphData ? (
+              <div className="ml-graph-state ml-graph-error" role="alert">
+                <b>星云加载失败</b>
+                <span>{paneError}</span>
+                <button type="button" onClick={() => { setPaneError(''); loadGraph() }}>重试</button>
+              </div>
+            ) : graphData ? (
+              graphHasNodes ? (
+                <>
+                  <NebulaGraph data={graphData} onSelect={setSelectedNode} selectedId={selectedNode?.id} autoRotate={autoRotate} showLabels={showLabels} paused={graphFull} resetSignal={graphReset} />
+                  {selectedNode && (
+                    <NodeInfoCard
+                      node={selectedNode}
+                      neighbors={graphData?.edges ? graphData.edges.filter((e) => e.a === selectedNode.id || e.b === selectedNode.id).length : 0}
+                      onClose={() => setSelectedNode(null)}
+                    />
+                  )}
+                </>
+              ) : (
+                <div className="ml-graph-state ml-graph-empty" role="status">
+                  <b>记忆还太少，画不出星云</b>
+                  <span>聊几轮天，或让助手写入几条长期记忆后再来看。</span>
+                  <button type="button" onClick={loadGraph}>重新加载</button>
+                </div>
+              )
+            ) : (
+              <div className="ml-graph-state ml-graph-loading" role="status" aria-live="polite" aria-busy="true">
+                <span className="ml-graph-spinner" aria-hidden="true" />
+                <b>正在绘制记忆星云…</b>
+                <span>正在读取节点与关联关系</span>
+              </div>
             )}
           </div>
-          {!!graphData?.nodes?.length && (
-            <details className="ml-panel" style={{ marginTop: 8 }}>
-              <summary>节点列表（键盘 / 无障碍入口，共 {graphData.nodes.length} 个）</summary>
-              <div className="ml-tags" style={{ marginTop: 8 }}>
-                {graphData.nodes.map((n) => (
-                  <button key={n.id} type="button" className="ml-tab" onClick={() => setSelectedNode(n)} aria-pressed={selectedNode?.id === n.id}>
+          {graphHasNodes && (
+            <div className="ml-graph-legend" aria-label="星云图例与操作提示">
+              <span className="ml-graph-legend-kinds">
+                {graphKinds.map((k) => (
+                  <span key={k}><i style={{ background: KIND_COLOR[k] || '#8b95b0' }} />{KIND_LABEL[k] || k}</span>
+                ))}
+              </span>
+              <span className="ml-dim">拖空白旋转 · 拖节点整理 · 滚轮缩放 · 单击聚焦 · 双击空白重置</span>
+            </div>
+          )}
+          {graphHasNodes && (
+            <details className="ml-panel ml-graph-list" style={{ marginTop: 8 }}>
+              <summary>节点列表（键盘 / 无障碍入口，共 {graphNodes.length} 个）</summary>
+              <div className="ml-node-picks" style={{ marginTop: 8 }}>
+                {graphNodes.map((n) => (
+                  <button key={n.id} type="button" className={'ml-node-pick' + (selectedNode?.id === n.id ? ' ml-on' : '')} onClick={() => setSelectedNode(n)} aria-pressed={selectedNode?.id === n.id}>
                     #{n.id} {n.label || n.title}
                   </button>
                 ))}
@@ -1180,6 +1794,7 @@ export function App({ t }) {
               <div className="ml-modal ml-modal-graph" role="dialog" aria-modal="true" aria-label="记忆星云全屏视图" data-windows-titlebar>
                 <div className="ml-modal-head">
                   <span>记忆星云</span>
+                  <span className="ml-modal-graph-hint">拖空白旋转 · 拖节点整理 · 滚轮缩放 · 单击聚焦</span>
                   <button autoFocus aria-label="关闭全屏星云" onClick={() => setGraphFull(false)}>×</button>
                 </div>
                 <div className="ml-graph-wrap ml-graph-full ml-graph-nebula">
@@ -1199,7 +1814,7 @@ export function App({ t }) {
         </div>
       )}
 
-      {tab === 'config' && cfg && <ConfigForm cfg={cfg} onSave={saveCfg} onImported={() => { loadOverview(); loadList(); loadReview(); loadRecycle(); loadCfg() }} />}
+      {tab === 'config' && cfg && <ConfigForm cfg={cfg} onSave={saveCfg} onDirtyChange={setCfgDirty} onImported={() => { loadOverview(); loadList(); loadReview(); loadRecycle(); loadCfg() }} />}
 
       {tab === 'about' && (
         <div className="ml-pane ml-about">
@@ -1239,8 +1854,13 @@ export function App({ t }) {
               </div>
             </>
           ) : paneError
-            ? <div className="ml-empty">暂时读不到插件信息，请点上方「重试」。</div>
-            : <div className="ml-empty">正在读取插件信息…</div>}
+            ? <div className="ml-empty-state"><b>暂时读不到插件信息</b><span>本地服务尚未就绪，请使用上方「重试」。</span></div>
+            : (
+              <div className="ml-persona-loading" role="status" aria-live="polite" aria-busy="true">
+                <span className="ml-graph-spinner" aria-hidden="true" />
+                <div><b>正在读取插件信息…</b><span>版本、数据路径与元数据</span></div>
+              </div>
+            )}
         </div>
       )}
 
@@ -1251,9 +1871,8 @@ export function App({ t }) {
 
 function pct(v, total) { return total ? Math.min(100, Math.round(v / total * 100)) + '%' : '0%' }
 
-function ConfigForm({ cfg, onSave, onImported }) {
-  const s = cfg.settings || {}
-  const [form, setForm] = useState({
+function configFormFromSettings(s = {}) {
+  return {
     autoCapture: s.autoCapture !== false,
     autoRecall: s.autoRecall !== false,
     distillEnabled: s.distillEnabled === true,
@@ -1282,8 +1901,30 @@ function ConfigForm({ cfg, onSave, onImported }) {
     backupIntervalHours: String(s.backupIntervalHours ?? 24),
     backupKeep: String(s.backupKeep ?? 7),
     backupDir: s.backupDir || '',
-  })
+  }
+}
+
+function ConfigForm({ cfg, onSave, onDirtyChange, onImported }) {
+  const s = cfg.settings || {}
+  const [form, setForm] = useState(() => configFormFromSettings(s))
+  const [baseline, setBaseline] = useState(() => configFormFromSettings(s))
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
   const [numErr, setNumErr] = useState('')
+  const [saveErr, setSaveErr] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [collapsedSections, setCollapsedSections] = useState({})
+  const toggleSection = (id) => setCollapsedSections((prev) => ({ ...prev, [id]: !prev[id] }))
+  // 外部配置刷新（保存后回填 / 导入 / 宿主同步审核模式）：更新基准；
+  // 当前没有未保存修改时才回填表单，避免覆盖用户正在编辑的内容。
+  useEffect(() => {
+    const next = configFormFromSettings(cfg.settings || {})
+    if (!dirtyRef.current) setForm(next)
+    setBaseline(next)
+  }, [cfg.settings])
+  useEffect(() => { onDirtyChange?.(dirty) }, [dirty, onDirtyChange])
+  useEffect(() => () => { onDirtyChange?.(false) }, [onDirtyChange])
   // 与 index.js Config schema 对齐的范围（前端先拦，不等保存 500）
   const NUM_RULES = {
     stmTtlHours: [1, 720, '短期记忆生命期需在 1–720 小时之间'],
@@ -1296,7 +1937,8 @@ function ConfigForm({ cfg, onSave, onImported }) {
     backupIntervalHours: [1, 720, '自动备份间隔需在 1–720 小时之间'],
     backupKeep: [1, 120, '自动备份保留份数需在 1–120 之间'],
   }
-  const save = () => {
+  const save = async () => {
+    if (saving) return
     const patch = { ...form }
     for (const [k, [lo, hi, msg]] of Object.entries(NUM_RULES)) {
       const raw = String(form[k] ?? '').trim()
@@ -1305,7 +1947,22 @@ function ConfigForm({ cfg, onSave, onImported }) {
       patch[k] = n
     }
     setNumErr('')
-    onSave(patch)
+    setSaveErr('')
+    setSaving(true)
+    const r = await onSave(patch)
+    setSaving(false)
+    if (r?.ok) {
+      const canon = configFormFromSettings({ ...s, ...patch })
+      setForm(canon)
+      setBaseline(canon)
+    } else {
+      setSaveErr(r?.error || '保存失败')
+    }
+  }
+  const resetForm = () => {
+    setForm(baseline)
+    setNumErr('')
+    setSaveErr('')
   }
   // Provider 列表（蒸馏出站必须让用户显式选择；拿不到 llm 服务就只剩「未选择」）
   const [providers, setProviders] = useState([])
@@ -1324,22 +1981,32 @@ function ConfigForm({ cfg, onSave, onImported }) {
       <label className="ml-field">
         <span>{label}</span>
         <input type="number" min={lo} max={hi} step={step} value={form[k]}
-          onChange={(e) => { setForm({ ...form, [k]: e.target.value }); setNumErr('') }} />
+          onChange={(e) => { setForm({ ...form, [k]: e.target.value }); setNumErr(''); setSaveErr('') }} />
         {hint && <small>{hint}</small>}
       </label>
     )
   }
   const bool = (k, label, hint) => (
     <label className="ml-field ml-field-check">
-      <input type="checkbox" checked={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.checked })} />
+      <input type="checkbox" checked={form[k]} onChange={(e) => { setForm({ ...form, [k]: e.target.checked }); setSaveErr('') }} />
       <span>{label}</span>
       {hint && <small>{hint}</small>}
     </label>
   )
   return (
     <div className="ml-pane ml-config">
-      <section className="ml-cfg-sec">
-        <div className="ml-sec-title"><span>审核与捕获</span><span className="ml-dim">默认设置即可满足多数场景</span></div>
+      <div className="ml-page-head">
+        <div className="ml-page-title"><b>配置</b><span className="ml-page-sub">捕获、召回、保留与备份设置；修改后记得保存</span></div>
+      </div>
+      <section className="ml-cfg-sec" data-collapsed={collapsedSections.capture ? '1' : '0'}>
+        <button type="button" className="ml-sec-title ml-sec-toggle" aria-expanded={!collapsedSections.capture} onClick={() => toggleSection('capture')}>
+          <span className="ml-sec-head-main">
+            <span className={'ml-sec-caret' + (collapsedSections.capture ? ' ml-collapsed' : '')} aria-hidden="true">▸</span>
+            <span>审核与捕获</span>
+          </span>
+          <span className="ml-dim">默认设置即可满足多数场景</span>
+        </button>
+        <div className="ml-cfg-body" hidden={!!collapsedSections.capture}>
         <div className="ml-cfg-grid">
           <label className="ml-field ml-span-2">
             <span>审核模式</span>
@@ -1379,9 +2046,16 @@ function ConfigForm({ cfg, onSave, onImported }) {
             蒸馏关闭时零出站；开启但未选 Provider 时同样不出站。
           </div>
         </div>
+        </div>
       </section>
-      <section className="ml-cfg-sec">
-        <div className="ml-sec-title"><span>召回与遗忘</span></div>
+      <section className="ml-cfg-sec" data-collapsed={collapsedSections.recall ? '1' : '0'}>
+        <button type="button" className="ml-sec-title ml-sec-toggle" aria-expanded={!collapsedSections.recall} onClick={() => toggleSection('recall')}>
+          <span className="ml-sec-head-main">
+            <span className={'ml-sec-caret' + (collapsedSections.recall ? ' ml-collapsed' : '')} aria-hidden="true">▸</span>
+            <span>召回与遗忘</span>
+          </span>
+        </button>
+        <div className="ml-cfg-body" hidden={!!collapsedSections.recall}>
         <div className="ml-cfg-grid">
           {bool('autoRecall', '自动召回注入', 'systemPrompt 注入记忆规则、待办与人格画像（仅可信记忆）')}
           {bool('decayEnabled', '遗忘衰减', '关闭后记忆不再沉睡（不推荐，就没有「遗忘」了）')}
@@ -1417,9 +2091,16 @@ function ConfigForm({ cfg, onSave, onImported }) {
             </select>
           </label>
         </div>
+        </div>
       </section>
-      <section className="ml-cfg-sec">
-        <div className="ml-sec-title"><span>保留与容量</span></div>
+      <section className="ml-cfg-sec" data-collapsed={collapsedSections.retention ? '1' : '0'}>
+        <button type="button" className="ml-sec-title ml-sec-toggle" aria-expanded={!collapsedSections.retention} onClick={() => toggleSection('retention')}>
+          <span className="ml-sec-head-main">
+            <span className={'ml-sec-caret' + (collapsedSections.retention ? ' ml-collapsed' : '')} aria-hidden="true">▸</span>
+            <span>保留与容量</span>
+          </span>
+        </button>
+        <div className="ml-cfg-body" hidden={!!collapsedSections.retention}>
         <div className="ml-cfg-grid">
           <div className="ml-span-2">
             <RetentionGrid
@@ -1433,9 +2114,17 @@ function ConfigForm({ cfg, onSave, onImported }) {
           {bool('vectorRecall', '本地向量语义召回', '分布论向量（本地计算、零出站）：补「换个说法、字面不沾边」的召回死角')}
           {bool('semanticRecall', '模型扩写召回（会出站）', 'memory_recall 结果不足时用模型改写查询；需先选 Provider，默认关')}
         </div>
+        </div>
       </section>
-      <section className="ml-cfg-sec">
-        <div className="ml-sec-title"><span>自动定时备份</span><span className="ml-dim">默认关闭；加密口令只从环境变量读取</span></div>
+      <section className="ml-cfg-sec" data-collapsed={collapsedSections.backup ? '1' : '0'}>
+        <button type="button" className="ml-sec-title ml-sec-toggle" aria-expanded={!collapsedSections.backup} onClick={() => toggleSection('backup')}>
+          <span className="ml-sec-head-main">
+            <span className={'ml-sec-caret' + (collapsedSections.backup ? ' ml-collapsed' : '')} aria-hidden="true">▸</span>
+            <span>自动定时备份</span>
+          </span>
+          <span className="ml-dim">默认关闭；加密口令只从环境变量读取</span>
+        </button>
+        <div className="ml-cfg-body" hidden={!!collapsedSections.backup}>
         <div className="ml-cfg-grid">
           {bool('backupAuto', '开启自动定时备份', '开启后按间隔把增量备份写进库内目录；默认关')}
           {bool('backupEncrypt', '自动备份加密', '需要设置环境变量 MEMORY_LATTICE_BACKUP_PASSPHRASE；缺失时跳过且不降级为明文')}
@@ -1448,22 +2137,40 @@ function ConfigForm({ cfg, onSave, onImported }) {
             <small>相对记忆库目录；留空使用 backups/，越界路径会自动回落到 backups/</small>
           </label>
         </div>
+        </div>
       </section>
-      <section className="ml-cfg-sec">
-        <div className="ml-sec-title"><span>备份、导出与导入</span></div>
-        <BackupPanel cfg={cfg} />
-        <ImportPanel onDone={onImported} />
+      <section className="ml-cfg-sec" data-collapsed={collapsedSections.transfer ? '1' : '0'}>
+        <button type="button" className="ml-sec-title ml-sec-toggle" aria-expanded={!collapsedSections.transfer} onClick={() => toggleSection('transfer')}>
+          <span className="ml-sec-head-main">
+            <span className={'ml-sec-caret' + (collapsedSections.transfer ? ' ml-collapsed' : '')} aria-hidden="true">▸</span>
+            <span>备份、导出与导入</span>
+          </span>
+        </button>
+        <div className="ml-cfg-body" hidden={!!collapsedSections.transfer}>
+          <BackupPanel cfg={cfg} />
+          <ImportPanel onDone={onImported} />
+        </div>
       </section>
-      <div className="ml-save-bar">
-        {numErr && <span className="ml-note-err">配置未保存：{numErr}</span>}
+      <section className="ml-danger-zone">
+        <div className="ml-sec-title"><span>危险操作</span><span className="ml-dim">不可恢复，请谨慎操作</span></div>
+        <div className="ml-hint">清空记忆库会硬删除全部记忆、人格快照、待办与审计日志，且无法恢复；需要连续确认两次才会执行。</div>
         <div className="ml-actions">
-          <button type="button" className="ml-primary" onClick={save}>保存配置</button>
           <button type="button" className="ml-danger" onClick={async () => {
-            if (!window.confirm('将硬删除全部记忆、人格快照、待办与审计日志，且不可恢复。确定清空？')) return
+            if (!window.confirm('将硬删除全部记忆、人格快照、待办与审计日志，且不可恢复。确定继续？')) return
+            if (!window.confirm('再次确认：确定立即清空整个记忆库？此操作无法撤销。')) return
             const r = await api('/wipe', { method: 'POST', body: { confirm: 'CLEAR' } })
             alert(r.ok ? `已清空：记忆 ${r.removed.memories} 条 · 画像快照 ${r.removed.personas} 条` : '清空失败：' + r.error)
             if (r.ok) onImported?.()
           }}>清空记忆库</button>
+        </div>
+      </section>
+      <div className="ml-save-bar">
+        {numErr && <span className="ml-note-err">配置未保存：{numErr}</span>}
+        {saveErr && <span className="ml-note-err">保存失败：{saveErr}</span>}
+        <span className={dirty ? 'ml-dirty-state' : 'ml-note-ok ml-save-state'} role="status" aria-live="polite">{dirty ? '有未保存的修改' : '配置已保存'}</span>
+        <div className="ml-actions">
+          <button type="button" className="ml-primary" disabled={saving || !dirty} onClick={save}>{saving ? '保存中…' : '保存配置'}</button>
+          <button type="button" disabled={saving || !dirty} onClick={resetForm}>重置未保存修改</button>
         </div>
       </div>
     </div>

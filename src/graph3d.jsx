@@ -553,15 +553,10 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
 
   if (!data?.nodes?.length) return <div className="ml-empty ml-empty-dark">记忆还太少，画不出星云 —— 聊几轮天再来。</div>
   // 内层无高度（100% 填满调用方给的 wrap）—— 踩过双层 .ml-graph-wrap 嵌套把画布卡死在 420 的坑
+  // 图例与操作提示由外围面板渲染（画布只负责深空星云本身，不叠玻璃条遮挡星球）
   return (
     <div className="ml-graph-inner">
       <canvas ref={canvasRef} className="ml-graph-canvas" />
-      <div className="ml-graph-legend">
-        {Object.entries(KIND_COLOR).map(([k, c]) => (
-          <span key={k}><i style={{ background: c }} />{KIND_LABEL[k] || k}</span>
-        ))}
-        <span className="ml-dim">拖空白旋转 · 拖节点整理 · 滚轮缩放 · 单击聚焦</span>
-      </div>
     </div>
   )
 }

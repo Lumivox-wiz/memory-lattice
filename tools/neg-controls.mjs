@@ -59,14 +59,14 @@ const cases = [
   { name: '导入事务取消（失败会留下半截数据）', file: 'lib/importer.js', from: "  db.exec('BEGIN IMMEDIATE')\n  try {", to: "  // mutated: 不开事务，保留 try/catch 以保持语法合法\n  try {", expect: '导入失败后原数据完整（事务回滚）' },
   { name: '/export 又推进备份水位（下载失败会漏备份）', file: 'lib/api.js', from: '        const { payload, stats } = buildPayload(root, { since: q.get(\'since\') || \'\' })\n        return json(res, 200, { ok: true, ...payload, stats })', to: '        const { payload, stats } = buildPayload(root, { since: q.get(\'since\') || \'\' })\n        writeWatermark(root, stats.watermark)\n        return json(res, 200, { ok: true, ...payload, stats })', expect: '/export 是纯读：不推进自动备份水位' },
   // 0.2.14 一致性与兼容性（评审问题 4/5/6/7）
-  { name: '/about 变量遮蔽回到暂时性死区', file: 'lib/api.js', from: "        const query = q.get('q') || ''\n        const limit = Number(q.get('limit')) || 5\n        if (!query.trim()) return json(res, 400, { ok: false, error: '缺少查询词' })\n        return json(res, 200, { ok: true, items: about(root, query, { limit }) })", to: "        const q = q.get('q') || ''\n        if (!q.trim()) return json(res, 400, { ok: false, error: '缺少查询词' })\n        return json(res, 200, { ok: true, items: about(root, q, { limit: 5 }) })", expect: '/about 不再因变量遮蔽触发暂时性死区' },
+  { name: '/about 变量遮蔽回到暂时性死区', file: 'lib/api.js', from: "        const query = q.get('q') || ''\n        const limit = Number(q.get('limit')) || 5\n        if (!query.trim()) return json(res, 400, { ok: false, error: '缺少查询词' })\n        return json(res, 200, maskDeep({ ok: true, items: about(root, query, { limit }) }))", to: "        const q = q.get('q') || ''\n        if (!q.trim()) return json(res, 400, { ok: false, error: '缺少查询词' })\n        return json(res, 200, { ok: true, items: about(root, q, { limit: 5 }) })", expect: '/about 不再因变量遮蔽触发暂时性死区' },
   { name: 'node 引擎下限退回 >=22（node:sqlite 不兼容）', file: 'package.json', from: '"node": ">=22.13.0"', to: '"node": ">=22"', expect: 'node 引擎下限覆盖 node:sqlite 稳定版（>=22.13.0）' },
   { name: '备份计时退回每次启动清零', file: 'index.js', from: '    let lastAutoBackupAt = readBackupStamp()', to: '    let lastAutoBackupAt = 0', expect: '自动备份计时从库里读回（重启不重置）' },
   { name: '备份失败也推进计时（失败分支被去掉）', file: 'index.js', from: '        if (!r.ok) {\n          const why = r.skipped === \'passphrase-missing\'', to: '        if (false) {\n          const why = r.skipped === \'passphrase-missing\'', expect: '自动备份仅在成功后推进计时' },
   { name: '自动召回退回全局单例（跨会话串味）', file: 'index.js', from: '    const st = stateFor(resolveSid(sid))', to: "    const st = stateFor('default')", expect: '自动召回状态按会话隔离（Map + sid，非全局单例）' },
   { name: '删除不再二次确认', file: 'src/client.jsx', from: "              if (!window.confirm('移到回收站？删除后仍可在「回收站」里恢复。')) return\n              onAct('delete', m)", to: "              onAct('delete', m)", expect: '删除前有二次确认' },
   { name: '回收站没有恢复入口', file: 'src/client.jsx', from: "            {m.status === 'deleted' && <button onClick={() => onAct('restore', m)}>恢复</button>}\n", to: "", expect: '回收站有恢复入口' },
-  { name: '回收站不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`], ['about', '关于'],\n", to: "    ['about', '关于'],\n", expect: '回收站是独立选项卡' },
+  { name: '回收站不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', '回收站', recycleCount], ['about', '关于'],\n", to: "    ['about', '关于'],\n", expect: '回收站是独立选项卡' },
   // 从备份目录导入（跨机同步入口）
   { name: '备份目录读取不再校验文件名（路径穿越可过）', file: 'lib/backup.js', from: "  if (!BACKUP_FILE_RE.test(n)) throw new Error('备份文件名不合法')", to: "  if (false) throw new Error('备份文件名不合法')", expect: '文件名带路径分隔符被拒' },
   { name: '列目录不再只认自家文件', file: 'lib/backup.js', from: "      if (!BACKUP_FILE_RE.test(name)) continue", to: "      if (false) continue", expect: '列目录不认非自家文件' },
@@ -92,7 +92,7 @@ const cases = [
   // 0.2.16 生命周期与数据完整性
   { name: '衰减锚点不推进（复利回来）', file: 'lib/store.js', from: "db.prepare('UPDATE memories SET strength = ?, last_decay_at = ?, updated_at = ? WHERE id = ?').run(r.write.strength, r.write.last_decay_at, r.write.updated_at, mem.id)", to: "db.prepare('UPDATE memories SET strength = ?, last_decay_at = ?, updated_at = ? WHERE id = ?').run(r.write.strength, mem.last_decay_at, r.write.updated_at, mem.id)", expect: '连续 sweep 100 轮幂等' },
   { name: '召回 quality 下限退回失败档', file: 'lib/store.js', from: 'const quality = Math.max(3, Math.min(4, 3 + (1 - Math.exp(-days / 7))))', to: 'const quality = Math.max(2, Math.min(4, 2 + 2 * (1 - Math.exp(-days / 7))))', expect: '到期主动召回成功强化不惩罚' },
-  { name: '注入又走强化', file: 'index.js', from: 'recordHits(vaultDir(), hits.slice(0, 3)', to: 'reinforceHits(vaultDir(), hits.slice(0, 3)', expect: '注入只记 hits 不强化' },
+  { name: '注入又走强化', file: 'index.js', from: 'recordHits(vaultDir(), usedIds)', to: 'reinforceHits(vaultDir(), usedIds)', expect: '注入只记 hits 不强化' },
   { name: '捕获指纹去重失效', file: 'lib/capture.js', from: 'if (fingerprintSeen(root, hash)) {', to: 'if (false) {', expect: '跨会话同内容指纹去重' },
   { name: '异源导入按 id 覆盖', file: 'lib/importer.js', from: "if (mode !== 'new' && !sameSource && own && signature(own) !== sig) conflict++\n    if (mode !== 'new' && sameSource && own) {", to: "if (mode !== 'new' && !sameSource && own && signature(own) !== sig) conflict++\n    if (mode !== 'new' && own) {", expect: '异源导入绝不覆盖本地同ID' },
   { name: '列表不返回 total（截断又静默）', file: 'lib/store.js', from: 'return { items: rows.map((r) => ({ ...r, tags: parseTags(r.tags) })), total, limit: lim, offset: off }', to: 'return { items: rows.map((r) => ({ ...r, tags: parseTags(r.tags) })), limit: lim, offset: off }', expect: '列表分页返回 total' },
@@ -140,7 +140,7 @@ const cases = [
   { name: '曲线图例又塞回 SVG 里造成重叠', file: 'src/client.jsx', from: '<div className="ml-curve-legend" aria-hidden="true">', to: '<div className="ml-curve-legend" aria-hidden="true"><span>纵轴：平均强度</span>', expect: '遗忘曲线图例移到图外且坐标标注不重叠' },
   { name: '配置页又退回单列无分区', file: 'src/client.jsx', from: '<div className="ml-pane ml-config">', to: '<div className="ml-pane">', expect: '配置页分区双列布局且无裸 Markdown 标记' },
   { name: '工作记忆行又退回重复前缀', file: 'src/client.jsx', from: "<em className=\"ml-chip\">{w.kind === 'promise' ? '承诺' : '待办'}</em>", to: "{w.kind === 'promise' ? '答应过' : '待办'}：", expect: '工作记忆行用类别 chip 而不是重复前缀' },
-  { name: '回收站卡片又整卡降透明度', file: 'src/client.jsx', from: '.ml-card[data-status=deleted] { border-left: 3px solid #9CA3AF; }', to: '.ml-card[data-status=deleted] { opacity: .4; }', expect: '沉睡/驳回/回收站卡片只淡化标题不淡化操作' },
+  { name: '回收站卡片又整卡降透明度', file: 'src/client.jsx', from: '.ml-card[data-status=deleted] { border-left: 3px solid var(--ml-text-2); }', to: '.ml-card[data-status=deleted] { opacity: .4; }', expect: '沉睡/驳回/回收站卡片只淡化标题不淡化操作' },
   { name: '全局 border-box 被去掉', file: 'src/client.jsx', from: '.ml-root, .ml-root *, .ml-root *::before, .ml-root *::after { box-sizing: border-box; }', to: '.ml-root { box-sizing: content-box; }', expect: '面板全局 border-box 防止宽元素撑出横向滚动条' },
   { name: '概览统计卡不再可点击跳转', file: 'src/client.jsx', from: '<button type="button" className="ml-stat ml-stat-btn" title="去审核中心" onClick={() => setTab(\'review\')}>', to: '<button type="button" className="ml-stat" title="去审核中心" onClick={() => setTab(\'review\')}>', expect: '概览统计卡可点击跳转到对应列表/审核' },
   // 审核页筛选/排序
@@ -161,7 +161,7 @@ const cases = [
   { name: '备份下载不再挂载锚点', file: 'src/client.jsx', from: '    document.body.appendChild(a)\n    a.click()\n    a.remove()', to: '    a.click()', expect: '备份下载锚点挂到 DOM 并回收' },
   { name: 'toast 去掉无障碍状态语义', file: 'src/client.jsx', from: '<div className="ml-toast" role="status" aria-live="polite">{toast}</div>', to: '<div className="ml-toast">{toast}</div>', expect: '提示与错误横幅具备无障碍状态语义' },
   { name: '关于页接口被拿掉', file: 'lib/api.js', from: "      if (route === '/plugin-info') {", to: "      if (route === '/plugin-info-off') {", expect: '关于页接口返回版本与插件信息' },
-  { name: '关于页不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`], ['about', '关于'],\n", to: "    ['recycle', `回收站${recycleCount ? ` (${recycleCount})` : ''}`],\n", expect: '关于页是独立选项卡并展示版本/隐私/数据位置' },
+  { name: '关于页不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', '回收站', recycleCount], ['about', '关于'],\n", to: "    ['recycle', '回收站', recycleCount],\n", expect: '关于页是独立选项卡并展示版本/隐私/数据位置' },
   // 备份 / 导出优化
   { name: '自动备份设置表单被去掉', file: 'src/client.jsx', from: '    backupAuto: s.backupAuto === true,', to: '    backupAuto: false,', expect: '自动备份配置在面板可编辑' },
   { name: '导出文件名不按实际模式', file: 'src/client.jsx', from: "    const actualMode = r.stats?.mode === 'incremental' ? 'delta' : 'full'", to: '    const actualMode = mode', expect: '备份导出按实际模式命名并带时间戳' },
@@ -176,6 +176,53 @@ const cases = [
   { name: '跨簇斥力重新参与排布', file: 'src/graph3d.jsx', from: "            if (clusterOf.get(a.kind) !== clusterOf.get(b.kind)) continue\n            let dx = a.x - b.x", to: "            if (false) continue\n            let dx = a.x - b.x", expect: '星云布局按类别分簇且跨簇斥力/拉力不参与排布' },
   { name: '星云默认标签不再取最强节点', file: 'src/graph3d.jsx', from: "      const topLabels = new Set([...proj].sort((a, b) => (Number(b.n.strength) || 0) - (Number(a.n.strength) || 0)).slice(0, 6).map((p) => p.n.id))", to: '      const topLabels = new Set([])', expect: '星云分层云团/星幕/悬停高亮与默认标签取最强节点' },
   { name: '重置视角按钮失效', file: 'src/client.jsx', from: 'onClick={() => setGraphReset((n) => n + 1)}', to: 'onClick={() => {}}', expect: '星云自动适配画布并可重置视角' },
+  // Harness 实测建议（脱敏 / 折叠 / 注入去重 / 管理工具 / 生命周期）
+  { name: '脱敏函数直接返回原文', file: 'lib/safety.js', from: '  let count = 0\n  if (!s) return { text: s, count: 0 }', to: '  return { text: s, count: 0 }\n  let count = 0', expect: '敏感信息脱敏：键值/Bearer/前缀/引号空格/短值/中文说法打码且不误伤提交号' },
+  { name: '写库前不再脱敏', file: 'lib/store.js', from: 'const tRed = redactSensitive(title), bRed = redactSensitive(body)', to: 'const tRed = { text: title, count: 0 }, bRed = { text: body, count: 0 }', expect: '写入/导入/召回默认脱敏（旧库原文也在召回输出打码）' },
+  { name: '召回元数据缺时间字段', file: 'index.js', from: ' · 创建 ${day(h.created_at)} · 更新 ${day(h.updated_at)}`', to: '`', expect: '召回条目补全 id/层级/类型/强度/时间/命中原因' },
+  { name: '召回不再折叠重复条目', file: 'index.js', from: 'const folded = foldSimilarHits(hits, 0.85)', to: 'const folded = hits.map((h) => ({ ...h, _foldedIds: [] }))', expect: '召回折叠内容相近的重复条目并说明折叠' },
+  { name: 'memory_write 不再对 STM 去重', file: 'index.js', from: 'dedupStm: true,', to: 'dedupStm: false,', expect: '写入回执含 id/层级/状态/去重/敏感信息/审核/生命周期，STM 重复写入被折叠' },
+  { name: '自动注入不再用证据分门槛', file: 'index.js', from: 'minEvidence: minScore,', to: 'minEvidence: 0,', expect: '自动注入门槛按证据分过滤并收紧语义阈值' },
+  { name: '待审工具改名（管理入口缺失）', file: 'index.js', from: "name: 'memory_pending',", to: "name: 'memory_list',", expect: '管理工具：待审只读不含正文，更新退回待审，遗忘进回收站，晋升仍待审，无批准入口' },
+  { name: '生命周期边界提示被删', file: 'index.js', from: "'6. 生命周期边界：待审 LTM 不受 48h 过期与遗忘衰减影响，", to: "'6. 生命周期边界：", expect: '生命周期边界显式写进提示：待审 LTM 不受 48h 影响，STM 命中到期才晋升，pending STM 仍被清扫' },
+  { name: '自动注入会话内不再过滤已注入 ID', file: 'index.js', from: 'const fresh = rawHits.filter((h) => !st.injected.has(h.id))', to: 'const fresh = rawHits', expect: '自动注入按会话记录已注入 ID（含被折叠条目），新出现的相似条目仍可注入，并打码/带元数据' },
+  // 复查意见：STM 编辑 / 注入先滤后折 / 旧库迁移与 API 脱敏 / 召回多取再折
+  { name: '编辑短期记忆也退回待审', file: 'lib/store.js', from: "    if (mem.status !== 'pending' && mem.layer === 'ltm') patch.status = 'pending'", to: "    if (mem.status !== 'pending') patch.status = 'pending'", expect: 'STM 编辑保持原状态、无变化编辑不退回待审、旧标签空白格式不误判、LTM 内容变更才退回待审' },
+  { name: '旧库脱敏迁移未执行', file: 'lib/db.js', from: '  scrubLegacySecrets(db, root)', to: '  // scrubLegacySecrets(db, root)', expect: '旧库启动迁移脱敏（记忆/工作/人格/日志/游标/旧报告）' },
+  { name: '列表接口不再兜底打码', file: 'lib/api.js', from: 'return json(res, 200, maskDeep({ ok: true, ...page }))', to: 'return json(res, 200, { ok: true, ...page })', expect: 'API / 备份导出 / 夜巡对旧明文兜底打码' },
+  { name: '召回折叠前不再多取候选', file: 'index.js', from: "layers: ['ltm', 'stm'], limit: fetchLimit, minScore", to: "layers: ['ltm', 'stm'], limit, minScore", expect: '召回折叠前多取候选，折叠后仍凑满 limit' },
+  // 重启后复查：折叠 id 入注入集合 / 标签规范化比较 / 迁移失败不置标记 / 驳回 STM 不晋升
+  { name: '被折叠条目未记入已注入集合', file: 'index.js', from: 'for (const id of [...usedIds, ...seenIds]) {', to: 'for (const id of usedIds) {', expect: '自动注入按会话记录已注入 ID（含被折叠条目），新出现的相似条目仍可注入，并打码/带元数据' },
+  { name: '标签比较退回原始 JSON 字符串', file: 'lib/store.js', from: 'const tagsSame = patch.tags === undefined || JSON.stringify(parseTags(mem.tags)) === patch.tags', to: 'const tagsSame = patch.tags === undefined || mem.tags === patch.tags', expect: 'STM 编辑保持原状态、无变化编辑不退回待审、旧标签空白格式不误判、LTM 内容变更才退回待审' },
+  { name: '迁移子步骤失败仍置完成标记', file: 'lib/db.js', from: '    if (failed) return', to: '    if (false) return', expect: '迁移子步骤失败不置完成标记，下次打开重试剩余部分' },
+  { name: '已驳回 STM 也能被晋升复活', file: 'lib/store.js', from: "  if (mem.status !== 'active') return { ok: false, error: '只有生效中的短期记忆可以晋升（已驳回/沉睡记录不能直接复活）' }", to: "  if (false) return { ok: false, error: '只有生效中的短期记忆可以晋升（已驳回/沉睡记录不能直接复活）' }", expect: '被驳回的 STM 不能被手动晋升复活' },
+  // G2-1 审核页交互效率
+  { name: '审核卡片不再出现折叠态快捷操作', file: 'src/client.jsx', from: "const showQuick = quickReview && !open && m.status === 'pending'", to: 'const showQuick = false', expect: '记忆卡片有展开指示，审核折叠态可快捷通过/驳回' },
+  { name: '审核分类分组无法折叠', file: 'src/client.jsx', from: '{!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}', to: '{items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}', expect: '审核分类分组可折叠并显示各组待审数量' },
+  // G2-2 配置页交互优化
+  { name: '切换标签绕过配置未保存确认', file: 'src/client.jsx', from: 'onClick={() => switchTab(id)}', to: 'onClick={() => setTab(id)}', expect: '配置页 Dirty State、重置入口与离开确认' },
+  { name: '清空记忆库只确认一次', file: 'src/client.jsx', from: "            if (!window.confirm('再次确认：确定立即清空整个记忆库？此操作无法撤销。')) return", to: '            if (false) return', expect: '危险操作区独立且清空记忆库需二次确认' },
+  { name: '配置分区折叠不隐藏内容', file: 'src/client.jsx', from: 'hidden={!!collapsedSections.capture}', to: 'hidden={false}', expect: '五个配置分区可独立折叠' },
+  // G2-3 Quiet Intelligence 视觉规范
+  { name: '圆角令牌退回不一致的硬编码', file: 'src/client.jsx', from: '  --ml-radius-lg: 10px;', to: '  --ml-radius-lg: 22px;', expect: 'Quiet 视觉令牌统一圆角/间距/语义色并去除装饰性玻璃' },
+  { name: '暗色主题回退被去掉', file: 'src/client.jsx', from: '@media (prefers-color-scheme: dark) {', to: '@media (prefers-color-scheme: light) {', expect: '亮暗主题语义色回退与按钮/焦点状态统一' },
+  { name: '顶部导航数量徽标被去掉', file: 'src/client.jsx', from: '{label}{count ? <span className="ml-tab-count">{count}</span> : null}', to: '{label}', expect: '顶部导航使用独立数量徽标与 ARIA 选中态' },
+  // G2-4 概览页工作台
+  { name: '到期指标退回可点击样式', file: 'src/client.jsx', from: '<div className="ml-stat ml-stat-static" title="到期需复习的长期记忆数量">', to: '<div className="ml-stat" title="到期需复习的长期记忆数量">', expect: '概览统计卡信息层级与可操作入口' },
+  { name: '强度分布退回旧条形列表', file: 'src/client.jsx', from: 'className="ml-strength-bar" role="img"', to: 'className="ml-bars" role="img"', expect: '概览强度分布以构成条与三段汇总呈现' },
+  { name: '概览宽屏网格不再双栏回落', file: 'src/client.jsx', from: '@media (max-width: 900px) {\n  .ml-overview-grid { grid-template-columns: 1fr; }', to: '@media (max-width: 90px) {\n  .ml-overview-grid { grid-template-columns: 1fr; }', expect: '概览双栏网格、曲线空态与夜巡/待办层级' },
+  // G2-5 记忆页体验
+  { name: '展开卡片不再占满整行', file: 'src/client.jsx', from: '.ml-list-grid .ml-card[data-open="1"] { grid-column: 1 / -1;', to: '.ml-list-grid .ml-card[data-open="1"] { grid-column: auto;', expect: '记忆页卡片使用双栏网格且展开占整行' },
+  { name: '共用卡片默认被改成详细布局', file: 'src/client.jsx', from: 'quickReview = false, detailed = false }) {', to: 'quickReview = false, detailed = true }) {', expect: '记忆页详细元信息与共用卡片默认紧凑布局' },
+  { name: '分页又退回已截断提示', file: 'src/client.jsx', from: '已显示 {items.length} / 共 {itemsTotal} 条', to: '显示 {items.length} / 共 {itemsTotal} 条（已截断）', expect: '记忆页工具条整合与加载/空态/分页体验' },
+  // G2-6 人格页与云图页体验
+  { name: '人格时间线选中反馈消失', file: 'src/client.jsx', from: 'const selected = persona.viewing?.id === s.id', to: 'const selected = false', expect: '人格页双栏层级与时间线选中/变化反馈' },
+  { name: '人格页读取不再显示加载态', file: 'src/client.jsx', from: 'setPersonaLoading(true)', to: 'setPersonaLoading(false)', expect: '人格页加载/空态与证据/排除交互保留' },
+  { name: '云图加载态被跳过', file: 'src/client.jsx', from: '{graphLoading && !graphData ? (', to: '{false && graphLoading && !graphData ? (', expect: '云图深空状态/外围图例与节点信息交互' },
+  // G2-7 全站一致性收尾
+  { name: '页头标题字号规范被改坏', file: 'src/client.jsx', from: '.ml-page-title b { font-size: 15px; font-weight: 600; color: var(--ml-text); }', to: '.ml-page-title b { font-size: 11px; font-weight: 400; color: var(--ml-text); }', expect: '全站统一页头标题与主按钮状态' },
+  { name: '空态分页退回已截断提示', file: 'src/client.jsx', from: '已显示 {reviewItems.length} / 共 {reviewTotal} 条待审', to: '显示 {reviewItems.length} / 共 {reviewTotal} 条待审（已截断）', expect: '空态与分页跨页统一' },
+  { name: '版本标签对比度退回旧色', file: 'src/client.jsx', from: 'color: color-mix(in srgb, var(--ml-accent) 60%, var(--ml-text));\n  background: var(--ml-accent-soft);', to: 'color: var(--ml-accent-text);\n  background: var(--ml-accent-soft-strong);', expect: '亮暗对比与弹窗外框盒模型一致' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

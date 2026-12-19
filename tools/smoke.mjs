@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, readdirSync, utimesSync, copyFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { getDb, setConfig, closeAllDb } from '../lib/db.js'
+import { getDb, setConfig, closeDb, closeAllDb } from '../lib/db.js'
 import * as eb from '../lib/ebbinghaus.js'
 import * as store from '../lib/store.js'
 import { eventsToText, captureTurn } from '../lib/capture.js'
@@ -16,6 +16,7 @@ import * as importer from '../lib/importer.js'
 import { createApi } from '../lib/api.js'
 import * as backup from '../lib/backup.js'
 import * as retention from '../lib/retention.js'
+import { redactSensitive } from '../lib/safety.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
 import { groupByKind } from '../src/group.js'
 import { createPager } from '../src/pager.js'
@@ -385,7 +386,7 @@ console.log('\n[6] host contract')
   }
   const diag = index.apply(ctx, config)
   check('apply 不抛错且产出诊断句柄', typeof diag?.diagnostics === 'function')
-  check('注册了 memory_recall + memory_write + memory_about', registeredTools.map((t) => t.name).sort().join() === 'memory_about,memory_recall,memory_write', registeredTools.map((t) => t.name).join())
+  check('注册了记忆读写与安全管理工具（不含批准）', registeredTools.map((t) => t.name).sort().join() === 'memory_about,memory_forget,memory_pending,memory_promote,memory_recall,memory_update,memory_write' && !registeredTools.some((t) => /approve/i.test(t.name)), registeredTools.map((t) => t.name).join())
   // section.text 现在是函数（每次组装求值，自动召回在这里发生）
   const sectionText = () => typeof sections[0].text === 'function' ? sections[0].text({}) : sections[0].text
   check('systemPrompt 注入了一个 section', sections.length === 1 && sectionText().includes('memory_recall'), sections.map((s) => s.name).join())
@@ -1995,6 +1996,220 @@ console.log('\n[20] remaining defect fixes')
     /className="ml-toast" role="status"/.test(clientSrc)
     && (clientSrc.match(/className="ml-conn-error" role="alert"/g) || []).length >= 2
     && clientSrc.includes('.ml-hint button {'))
+  // ---------- 审核页交互效率（展开指示 / 折叠态快捷审核 / 分类分组折叠） ----------
+  const cardUi = clientSrc.slice(clientSrc.indexOf('function MemoryCard('), clientSrc.indexOf('// ---------- 快照 diff'))
+  check('记忆卡片有展开指示，审核折叠态可快捷通过/驳回',
+    cardUi.includes('ml-card-head-row') && cardUi.includes("data-open={open ? '1' : '0'}")
+    && cardUi.includes("className={'ml-card-caret' + (open ? ' ml-open' : '')}")
+    && cardUi.includes("const showQuick = quickReview && !open && m.status === 'pending'")
+    && cardUi.includes("onAct('approve', m)") && cardUi.includes("onAct('reject', m)")
+    && cardUi.includes("</button>\n        {showQuick && (")
+    && clientSrc.includes('.ml-card-caret.ml-open { transform: rotate(90deg);')
+    && /<MemoryCard key=\{m\.id\} m=\{m\} onAct=\{act\} quickReview \/>/.test(clientSrc),
+    cardUi.slice(0, 280))
+  const reviewUi2 = clientSrc.slice(clientSrc.indexOf("tab === 'review' &&"), clientSrc.indexOf("tab === 'persona' &&"))
+  check('审核分类分组可折叠并显示各组待审数量',
+    clientSrc.includes('const [collapsedGroups, setCollapsedGroups] = useState({})')
+    && reviewUi2.includes('const collapsed = !!collapsedGroups[kind]')
+    && reviewUi2.includes('aria-expanded={!collapsed}')
+    && reviewUi2.includes('onClick={() => setCollapsedGroups((prev) => ({ ...prev, [kind]: !prev[kind] }))}')
+    && reviewUi2.includes('{!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}')
+    && reviewUi2.includes("{items.length} 条待审{collapsed ? ' · 已折叠' : ''}")
+    && clientSrc.includes('.ml-kind-caret.ml-collapsed { transform: rotate(0deg); }'),
+    reviewUi2.slice(0, 160))
+  // ---------- G2-2 配置页 Dirty State / 离开保护 / 危险区 / 分区折叠 ----------
+  check('配置页 Dirty State、重置入口与离开确认',
+    clientSrc.includes('const [baseline, setBaseline] = useState(() => configFormFromSettings(s))')
+    && clientSrc.includes('const dirty = JSON.stringify(form) !== JSON.stringify(baseline)')
+    && clientSrc.includes("dirty ? '有未保存的修改' : '配置已保存'")
+    && clientSrc.includes('const resetForm = () => {\n    setForm(baseline)')
+    && clientSrc.includes('重置未保存修改')
+    && clientSrc.includes("if (tab === 'config' && cfgDirty && !window.confirm('配置有未保存的修改，离开后这些修改将丢失。确定离开配置页吗？')) return")
+    && clientSrc.includes('onDirtyChange?.(dirty)') && clientSrc.includes('onDirtyChange?.(false)')
+    && clientSrc.includes('onClick={() => switchTab(id)}') && clientSrc.includes('onBeforeUnload')
+    && clientSrc.includes('onDirtyChange={setCfgDirty}'),
+    'dirty=' + clientSrc.includes('有未保存的修改'))
+  const dangerUi = clientSrc.slice(clientSrc.indexOf('className="ml-danger-zone"'), clientSrc.indexOf('className="ml-save-bar"'))
+  const saveBarUi = clientSrc.slice(clientSrc.indexOf('className="ml-save-bar"'), clientSrc.indexOf('// ---------- 保留期限'))
+  check('危险操作区独立且清空记忆库需二次确认',
+    clientSrc.includes('className="ml-danger-zone"') && dangerUi.includes('清空记忆库')
+    && dangerUi.includes("window.confirm('将硬删除全部记忆、人格快照、待办与审计日志，且不可恢复。确定继续？')")
+    && dangerUi.includes("window.confirm('再次确认：确定立即清空整个记忆库？此操作无法撤销。')")
+    && dangerUi.includes("confirm: 'CLEAR'") && !saveBarUi.includes('清空记忆库'),
+    'danger=' + dangerUi.length + ' savebar=' + saveBarUi.length)
+  const cfgSecIds = ['capture', 'recall', 'retention', 'backup', 'transfer']
+  check('五个配置分区可独立折叠',
+    (clientSrc.match(/className="ml-cfg-sec"/g) || []).length === 5
+    && cfgSecIds.every((id) => clientSrc.includes(`data-collapsed={collapsedSections.${id} ? '1' : '0'}`)
+      && clientSrc.includes(`aria-expanded={!collapsedSections.${id}}`)
+      && clientSrc.includes(`onClick={() => toggleSection('${id}')}`)
+      && clientSrc.includes(`hidden={!!collapsedSections.${id}}`))
+    && clientSrc.includes('const toggleSection = (id) => setCollapsedSections((prev) => ({ ...prev, [id]: !prev[id] }))')
+    && clientSrc.includes('.ml-cfg-body[hidden] { display: none !important; }'),
+    'sections=' + (clientSrc.match(/className="ml-cfg-sec"/g) || []).length)
+  // ---------- G2-3 Quiet Intelligence 全局视觉规范 ----------
+  check('Quiet 视觉令牌统一圆角/间距/语义色并去除装饰性玻璃',
+    clientSrc.includes('--ml-bg: var(--dsw-alias-bg-base, #f6f7f9);')
+    && clientSrc.includes('--ml-surface: var(--dsw-alias-bg-layer-1, #ffffff);')
+    && clientSrc.includes('--ml-text-2: var(--dsw-alias-label-secondary, #5b6472);')
+    && clientSrc.includes('--ml-radius-md: 8px;') && clientSrc.includes('--ml-radius-lg: 10px;') && clientSrc.includes('--ml-radius-pill: 999px;')
+    && clientSrc.includes('--ml-accent-fill: color-mix(in srgb, var(--ml-accent) 60%, #0b1b33);')
+    && clientSrc.includes('--ml-accent-text: color-mix(in srgb, var(--ml-accent) 78%, var(--ml-text));')
+    && clientSrc.includes('.ml-card { background: var(--ml-surface); border: 1px solid var(--ml-border);\n  border-radius: var(--ml-radius-lg);')
+    && clientSrc.includes('.ml-panel { background: var(--ml-surface); border: 1px solid var(--ml-border); border-radius: var(--ml-radius-lg);')
+    && clientSrc.includes('.ml-chip { font-size: 11px;')
+    && clientSrc.includes('.ml-hint { font-size: 12px;')
+    && !clientSrc.includes('backdrop-filter')
+    && !clientSrc.includes('#0f7b3f') && !clientSrc.includes('#b42318')
+    && !/\.ml-stat \{[^}]*linear-gradient/.test(clientSrc) && !/\.ml-about-hero \{[^}]*linear-gradient/.test(clientSrc),
+    'tokens ok')
+  check('亮暗主题语义色回退与按钮/焦点状态统一',
+    clientSrc.includes('@media (prefers-color-scheme: dark) {')
+    && clientSrc.includes('--ml-text: var(--dsw-alias-label-primary, #eef2f8);')
+    && clientSrc.includes('--ml-surface: var(--dsw-alias-bg-layer-1, #161d28);')
+    && clientSrc.includes('--ml-ok: color-mix(') && clientSrc.includes('--ml-warn: color-mix(')
+    && clientSrc.includes('--ml-danger: color-mix(') && clientSrc.includes('--ml-info: color-mix(')
+    && clientSrc.includes('.ml-primary { background: var(--ml-accent-fill) !important;')
+    && clientSrc.includes('.ml-root button:focus-visible, .ml-root summary:focus-visible, .ml-root [role="button"]:focus-visible, .ml-root a:focus-visible,')
+    && clientSrc.includes('.ml-root button:disabled, .ml-root input:disabled, .ml-root select:disabled, .ml-modal-mask button:disabled { opacity: .5;')
+    && clientSrc.includes('background: var(--ml-surface-hover); border-color: var(--ml-accent); color: var(--ml-text);')
+    && clientSrc.includes('translateY(1px);'),
+    'dark-media=' + clientSrc.includes('@media (prefers-color-scheme: dark)'))
+  check('顶部导航使用独立数量徽标与 ARIA 选中态',
+    clientSrc.includes('<div className="ml-tabs" role="tablist" aria-label="忆枢页面">')
+    && clientSrc.includes('role="tab" aria-selected={tab === id}')
+    && clientSrc.includes("{label}{count ? <span className=\"ml-tab-count\">{count}</span> : null}")
+    && clientSrc.includes("['review', '审核', pendingCount]") && clientSrc.includes("['recycle', '回收站', recycleCount]")
+    && clientSrc.includes('.ml-tab.ml-on { background: var(--ml-accent-soft) !important; color: var(--ml-text) !important;')
+    && clientSrc.includes('.ml-tab-count { display: inline-flex;')
+    && clientSrc.includes('.ml-tab.ml-on .ml-tab-count { background: var(--ml-accent-fill); color: #fff; }'),
+    'tabs role/count ok')
+  // ---------- G2-4 概览页工作台 ----------
+  check('概览统计卡信息层级与可操作入口',
+    clientSrc.includes('const jumpList = (patch) =>')
+    && (clientSrc.match(/className="ml-stat ml-stat-btn"/g) || []).length === 4
+    && clientSrc.includes('<div className="ml-stat ml-stat-static" title="到期需复习的长期记忆数量">')
+    && clientSrc.includes('className="ml-stat-label"') && clientSrc.includes('className="ml-stat-meta"')
+    && clientSrc.includes('.ml-stat-btn:hover .ml-stat-meta i { transform: translateX(2px); }')
+    && clientSrc.includes('.ml-stat-btn:active { transform: translateY(0); }')
+    && clientSrc.includes('.ml-stat-static { background: var(--ml-surface-subtle); box-shadow: none; }'),
+    'stat-cards ok')
+  check('概览强度分布以构成条与三段汇总呈现',
+    clientSrc.includes('function StrengthDistribution({ buckets, total }) {')
+    && clientSrc.includes('className="ml-strength-bar" role="img"')
+    && clientSrc.includes('className="ml-strength-legend"')
+    && clientSrc.includes('className="ml-strength-item"')
+    && clientSrc.includes('<StrengthDistribution buckets={ov.strengthBuckets} total={ov.totals.ltmActive} />')
+    && clientSrc.includes('.ml-strength-bar > span { display: block; height: 100%; min-width: 0; }')
+    && clientSrc.includes('.ml-strength-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }'),
+    'strength-dist ok')
+  check('概览双栏网格、曲线空态与夜巡/待办层级',
+    clientSrc.includes('.ml-overview-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 12px; align-items: stretch; }')
+    && clientSrc.includes('@media (max-width: 900px) {\n  .ml-overview-grid { grid-template-columns: 1fr; }')
+    && clientSrc.includes('className="ml-overview-col ml-overview-left"') && clientSrc.includes('className="ml-overview-col ml-overview-right"')
+    && clientSrc.includes('className="ml-overview-subsection ml-queue-section"')
+    && clientSrc.includes('<div className="ml-panel ml-working-panel">')
+    && clientSrc.includes('暂无待办或承诺。')
+    && clientSrc.includes('className="ml-curve-empty" role="status"')
+    && clientSrc.includes('fill="var(--ml-accent-soft)" stroke="none"')
+    && clientSrc.includes('className="ml-panel-sub"'),
+    'overview-grid ok')
+  // ---------- G2-5 记忆页体验 ----------
+  check('记忆页卡片使用双栏网格且展开占整行',
+    clientSrc.includes('.ml-list-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 10px; align-items: start; }')
+    && clientSrc.includes('.ml-list-grid .ml-card[data-open="1"] { grid-column: 1 / -1;')
+    && clientSrc.includes('<MemoryCard key={m.id} m={m} selectable detailed onAct={(a, mm) => a === \'reinforce\' ? onReinforce(mm) : act(a, mm)} />')
+    && clientSrc.includes('.ml-list-grid .ml-card[data-open="1"] .ml-body { max-height: 300px; }')
+    && clientSrc.includes('className="ml-card-main"')
+    && clientSrc.includes('.ml-card[data-open="1"] .ml-card-title { font-weight: 600; }'),
+    'list-grid ok')
+  check('记忆页详细元信息与共用卡片默认紧凑布局',
+    clientSrc.includes('function MemoryCard({ m, onAct, selectable, onPurge, quickReview = false, detailed = false }) {')
+    && clientSrc.includes('const strengthLevel = strength >= 2 ? \'high\' : strength >= 0.6 ? \'mid\' : \'low\'')
+    && clientSrc.includes('className="ml-chip ml-chip-kind"') && clientSrc.includes("'ml-chip ml-chip-str ml-str-' + strengthLevel")
+    && clientSrc.includes('<div className="ml-card-foot">')
+    && clientSrc.includes('{!detailed && (')
+    && clientSrc.includes('{detailed && (')
+    && clientSrc.includes('.ml-chip.ml-str-low { background: var(--ml-danger-soft); color: color-mix(in srgb, var(--ml-danger) 52%, var(--ml-text)); }'),
+    'detailed-card ok')
+  check('记忆页工具条整合与加载/空态/分页体验',
+    clientSrc.includes('className="ml-list-toolbar"')
+    && clientSrc.includes('className="ml-list-filters"')
+    && !clientSrc.includes('onClick={applyListQuery}>查询</button>')
+    && clientSrc.includes('const [listLoading, setListLoading] = useState(false)')
+    && clientSrc.includes('if (!append) setListLoading(true)')
+    && clientSrc.includes('className="ml-list-loading" role="status"')
+    && clientSrc.includes('className="ml-empty-state"')
+    && clientSrc.includes('已显示 {items.length} / 共 {itemsTotal} 条')
+    && clientSrc.includes('没有匹配筛选条件的记忆')
+    && clientSrc.includes('记忆库是空的'),
+    'list-toolbar/states ok')
+  // ---------- G2-6 人格页与云图页体验 ----------
+  check('人格页双栏层级与时间线选中/变化反馈',
+    clientSrc.includes('.ml-persona-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 12px; align-items: start; }')
+    && clientSrc.includes('.ml-persona-grid { grid-template-columns: 1fr; }')
+    && clientSrc.includes('const selected = persona.viewing?.id === s.id')
+    && clientSrc.includes("className={'ml-snap' + (selected ? ' ml-snap-on' : '')} role=\"button\" tabIndex={0} aria-pressed={selected}")
+    && clientSrc.includes('<span className="ml-snap-version">v{version}</span>')
+    && clientSrc.includes('<b className="ml-snap-time">{fmtStamp(s.created_at)}</b>')
+    && clientSrc.includes('PERSONA_TRIGGER_LABEL')
+    && clientSrc.includes('/persona/snapshot?id=\' + s.id')
+    && clientSrc.includes('<div className="ml-diff-head">')
+    && clientSrc.includes('.ml-diff-counts { display: inline-flex;')
+    && clientSrc.includes('className="ml-snap-view-head"'),
+    'persona-timeline ok')
+  check('人格页加载/空态与证据/排除交互保留',
+    clientSrc.includes('const [personaLoading, setPersonaLoading] = useState(false)')
+    && clientSrc.includes('setPersonaLoading(true)') && clientSrc.includes('setPersonaLoading(false)')
+    && clientSrc.includes('className="ml-persona-loading" role="status"')
+    && clientSrc.includes("还没有快照历史") && clientSrc.includes('当前没有参与合成的证据')
+    && clientSrc.includes('<details className="ml-evidence-excluded">')
+    && clientSrc.includes('body: { id: e.id } }') && clientSrc.includes('body: { id: e.id, exclude: false } }')
+    && clientSrc.includes('const fmtStamp = (v) => {'),
+    'persona-states ok')
+  check('云图深空状态/外围图例与节点信息交互',
+    clientSrc.includes('const [graphLoading, setGraphLoading] = useState(false)')
+    && clientSrc.includes('{graphLoading && !graphData ? (')
+    && clientSrc.includes('className="ml-graph-state ml-graph-loading" role="status"')
+    && clientSrc.includes('className="ml-graph-state ml-graph-error" role="alert"')
+    && clientSrc.includes('className="ml-graph-state ml-graph-empty" role="status"')
+    && clientSrc.includes('<div className="ml-graph-legend" aria-label="星云图例与操作提示">')
+    && !graphSrc.includes('ml-graph-legend')
+    && clientSrc.includes('.ml-graph-main { height: 500px; }')
+    && clientSrc.includes('aria-pressed={autoRotate} disabled={!graphHasNodes}')
+    && clientSrc.includes("className={'ml-node-pick' + (selectedNode?.id === n.id ? ' ml-on' : '')}")
+    && clientSrc.includes('<span className="ml-node-card-dot"')
+    && clientSrc.includes('.ml-node-card .ml-node-status-pending')
+    && clientSrc.includes("setPaneError(''); loadGraph()")
+    && clientSrc.includes('const graphKinds = [...new Set(graphNodes.map((n) => n.kind))]'),
+    'graph-states/interactions ok')
+  // ---------- G2-7 全站收尾与一致性 ----------
+  check('全站统一页头标题与主按钮状态',
+    clientSrc.includes('.ml-page-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }')
+    && clientSrc.includes('.ml-page-title b { font-size: 15px; font-weight: 600; color: var(--ml-text); }')
+    && (clientSrc.match(/ml-page-head/g) || []).length >= 8
+    && ['<b>概览</b>', '<b>记忆</b>', '<b>审核中心</b>', '<b>人格画像</b>', '<b>记忆星云</b>', '<b>配置</b>', '<b>回收站</b>', 'ml-about-title'].every((s) => clientSrc.includes(s))
+    && clientSrc.includes('.ml-persona-head { margin-bottom: 0; }')
+    && clientSrc.includes('.ml-page-head button {'),
+    'page-heads ok')
+  check('空态与分页跨页统一',
+    clientSrc.includes('.ml-empty-state.ml-empty-compact { padding: 12px 8px; border: none; background: transparent; }')
+    && clientSrc.includes('<div className="ml-empty-state ml-empty-compact">每天 18 点后自动生成')
+    && clientSrc.includes('<div className="ml-empty-state ml-empty-compact">暂无待办或承诺。</div>')
+    && clientSrc.includes('审核队列是空的')
+    && clientSrc.includes('<b>回收站是空的</b>')
+    && clientSrc.includes('已显示 {reviewItems.length} / 共 {reviewTotal} 条待审')
+    && clientSrc.includes('已显示 {recycleItems.length} / 共 {recycleTotal} 条')
+    && !clientSrc.includes('已截断')
+    && clientSrc.includes('暂时读不到插件信息'),
+    'empty+more ok')
+  check('亮暗对比与弹窗外框盒模型一致',
+    clientSrc.includes('.ml-snap .ml-snap-version { font-weight: 700; font-size: 12px; color: color-mix(in srgb, var(--ml-accent) 60%, var(--ml-text));')
+    && clientSrc.includes('.ml-about-path { word-break: break-all; font-family: ui-monospace, monospace; font-size: 11.5px; padding: 1px 5px;\n  border-radius: var(--ml-radius-sm);')
+    && clientSrc.includes('.ml-modal-mask, .ml-modal-mask *, .ml-footer-btn, .ml-sidebar-btn { box-sizing: border-box; }')
+    && !/border-radius: 5px/.test(clientSrc)
+    && clientSrc.includes('.ml-graph-tools button { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .08s ease; }'),
+    'contrast+box ok')
   const aboutRoot = mkdtempSync(path.join(tmpdir(), 'ml-about-info-'))
   const aboutHandler = createApi({ vaultDir: () => aboutRoot, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [], version: '9.9.9' })
   const aboutApi = await callApi(aboutHandler, '/plugin-info')
@@ -2160,6 +2375,308 @@ console.log('\n[20] remaining defect fixes')
   const impRun = spawnSync(process.execPath, [cliPathStr, '--import', cliOut, '--vault', cliTarget, '--dry-run', '--mode', 'skip', '--passphrase', cliPass], { encoding: 'utf8' })
   check('CLI 导入可解密加密备份并预览', impRun.status === 0 && /共 1 条/.test(String(impRun.stdout || '')), JSON.stringify({ status: impRun.status, out: String(impRun.stdout || '').slice(0, 200), err: String(impRun.stderr || '').slice(0, 200) }))
   rmSync(cliOut, { force: true })
+}
+
+// ============ 21. Harness 实测建议回归（脱敏 / 折叠 / 注入去重 / 管理工具 / 生命周期） ============
+console.log('\n[21] harness feedback')
+{
+  // 1) 脱敏纯函数
+  const s1 = redactSensitive('aria2 --rpc-secret=abcdef1234567890abcdef1234567890 启动')
+  const s2 = redactSensitive('Authorization: Bearer abcdef1234567890')
+  const s3 = redactSensitive('提交 50ba51e6fba16af0933cb2113a3e773d7cefb2c5')
+  const s4 = redactSensitive('api_key="sk-1234567890abcdefghij"')
+  const s5 = redactSensitive('password: "correct horse battery", 密码是 abcdef，密钥为 xyz123')
+  const s6 = redactSensitive('Authorization: Basic dXNlcjpwYXNzd29yZA==')
+  check('敏感信息脱敏：键值/Bearer/前缀/引号空格/短值/中文说法打码且不误伤提交号',
+    s1.count === 1 && s1.text.includes('rpc-secret=[已脱敏]') && !s1.text.includes('abcdef1234567890abcdef1234567890')
+    && s2.text.includes('[已脱敏]') && !s2.text.includes('abcdef1234567890')
+    && s4.text.includes('[已脱敏]') && !s4.text.includes('1234567890abcdefghij')
+    && s5.count === 3 && s5.text.includes('password: "[已脱敏]"') && s5.text.includes('密码是 [已脱敏]') && s5.text.includes('密钥为 [已脱敏]') && !s5.text.includes('correct horse') && !s5.text.includes('xyz123')
+    && s6.text.includes('[已脱敏]') && !s6.text.includes('dXNlcjpwYXNzd29yZA')
+    && s3.count === 0 && s3.text.includes('50ba51e6fba16af0933cb2113a3e773d7cefb2c5'),
+    JSON.stringify({ s1, s2, s3, s4, s5, s6 }))
+
+  const hRoot = path.join(ROOT, 'harness-root')
+  setConfig(getDb(hRoot), 'auditMode', 'all')
+  const hIndex = await import('../index.js')
+  const hVal = hIndex.Config['~standard'].validate({})
+  const hCfg = hVal && !hVal.issues ? hVal.value : {}
+  hCfg.vaultDir = hRoot
+  hCfg.auditMode = 'all'
+  const hTools = []
+  const hSections = []
+  const hListeners = {}
+  const hCtx = {
+    get(k) { return k === 'tools' ? { register: (t) => hTools.push(t) } : undefined },
+    on(e, fn) { (hListeners[e] = hListeners[e] || []).push(fn); return () => {} },
+    off() {},
+    effect(fn) { try { return fn() } catch { return undefined } },
+    inject() {},
+    systemPrompt: { section(s) { hSections.push(s); return () => {} } },
+    fiber: { entry: { options: { id: 'memory-lattice' } } },
+  }
+  hIndex.apply(hCtx, hCfg)
+  const hTool = (name) => hTools.find((t) => t.name === name)
+  const recallTool = hTool('memory_recall'), writeTool = hTool('memory_write')
+
+  // 2) 写入 / 导入 / 召回默认脱敏
+  const secW = store.writeMemory(hRoot, { layer: 'ltm', kind: 'fact', title: 'aria2 配置', body: '启动参数 --rpc-secret=abcdef1234567890abcdef1234567890 要保密', status: 'active' })
+  const secRow = store.getOne(hRoot, secW.id)
+  const impSec = importer.normalizePayload(JSON.stringify({ memories: [{ layer: 'ltm', kind: 'fact', title: '导入密钥', body: 'api_key="sk-1234567890abcdefghij"' }] }))
+  const hDb = getDb(hRoot)
+  const oldId = Number(hDb.prepare(`INSERT INTO memories (layer, kind, title, body, status, strength, interval_hours, due_at, source, created_at, updated_at)
+    VALUES ('ltm', 'fact', 'HLEG 旧记录', '旧数据里存着 --rpc-secret=abcdef1234567890abcdef1234567890', 'active', 3, 24, datetime('now','+1 day'), 'manual', datetime('now'), datetime('now'))`).run().lastInsertRowid)
+  const oldRec = await recallTool.execute({ query: 'HLEG' })
+  check('写入/导入/召回默认脱敏（旧库原文也在召回输出打码）',
+    secW.redacted >= 1 && secRow.body.includes('rpc-secret=[已脱敏]') && !secRow.body.includes('abcdef1234567890abcdef1234567890')
+    && impSec.ok && impSec.memories[0].body.includes('[已脱敏]') && !impSec.memories[0].body.includes('1234567890abcdefghij')
+    && oldRec.includes('[已脱敏]') && !oldRec.includes('abcdef1234567890abcdef1234567890'),
+    JSON.stringify({ w: secW.redacted, body: secRow.body, imp: impSec.memories?.[0]?.body, old: oldRec.slice(0, 120) }))
+
+  // 3) 召回信息补全 + 折叠重复
+  check('召回条目补全 id/层级/类型/强度/时间/命中原因',
+    oldRec.includes(`#${oldId}`) && oldRec.includes('长期') && oldRec.includes('fact') && oldRec.includes('强度 3.00')
+    && oldRec.includes('相关度') && oldRec.includes('字面') && oldRec.includes('创建 ') && oldRec.includes('更新 '),
+    oldRec.slice(0, 260))
+  const fd1 = store.writeMemory(hRoot, { layer: 'stm', kind: 'fact', title: 'HLF 重复条目', body: 'HLF 同一条重复事实正文内容' })
+  const fd2 = store.writeMemory(hRoot, { layer: 'stm', kind: 'fact', title: 'HLF 重复条目', body: 'HLF 同一条重复事实正文内容' })
+  const rawF = store.search(hRoot, 'HLF', { layers: ['ltm', 'stm'], minScore: 0.01, limit: 10 })
+  const foldF = store.foldSimilarHits(rawF, 0.85)
+  const foldOut = await recallTool.execute({ query: 'HLF' })
+  check('召回折叠内容相近的重复条目并说明折叠',
+    fd1.id !== fd2.id && rawF.length >= 2 && foldF.length < rawF.length
+    && foldF.some((h) => h._foldedIds?.length >= 1) && foldOut.includes('已折叠') && (foldOut.match(/^### /gm) || []).length === 1,
+    JSON.stringify({ raw: rawF.length, fold: foldF.length, out: foldOut.slice(0, 120) }))
+  // 3b) 召回先多取候选再折叠，折叠后仍能凑满 limit
+  const fx1 = store.writeMemory(hRoot, { layer: 'stm', kind: 'fact', title: 'HFX 重复', body: 'HFX 同一条重复正文' })
+  const fx2 = store.writeMemory(hRoot, { layer: 'stm', kind: 'fact', title: 'HFX 重复', body: 'HFX 同一条重复正文' })
+  store.reinforceInPlace(hRoot, fx1.id, 5); store.reinforceInPlace(hRoot, fx1.id, 5)
+  store.reinforceInPlace(hRoot, fx2.id, 5); store.reinforceInPlace(hRoot, fx2.id, 5)
+  store.writeMemory(hRoot, { layer: 'stm', kind: 'fact', title: 'HFX 独立条目三', body: 'HFX 独立正文三包含更多不同词汇用于降低长度归一分数' })
+  store.writeMemory(hRoot, { layer: 'stm', kind: 'fact', title: 'HFX 独立条目四', body: 'HFX 独立正文四包含更多不同词汇用于降低长度归一分数' })
+  const limOut = await recallTool.execute({ query: 'HFX', limit: 2 })
+  check('召回折叠前多取候选，折叠后仍凑满 limit',
+    (limOut.match(/^### /gm) || []).length === 2 && limOut.includes('已折叠'),
+    limOut.slice(0, 200))
+
+  // 4) 写入回执补全 + STM 工具写入去重
+  const wPending = await writeTool.execute({ title: 'HWR 待审回执', body: 'HWR 待审正文 --rpc-secret=abcdef1234567890abcdef1234567890', kind: 'fact', layer: 'ltm' })
+  const pendingId = Number((/#(\d+)/.exec(wPending) || [])[1])
+  const wStm1 = await writeTool.execute({ title: 'HWS 工具重复短期', body: 'HWS 同一事实重复写入内容', kind: 'fact', layer: 'stm' })
+  const wStm2 = await writeTool.execute({ title: 'HWS 工具重复短期', body: 'HWS 同一事实重复写入内容', kind: 'fact', layer: 'stm' })
+  check('写入回执含 id/层级/状态/去重/敏感信息/审核/生命周期，STM 重复写入被折叠',
+    wPending.includes(`#${pendingId}`) && wPending.includes('层级=长期') && wPending.includes('状态=待审') && wPending.includes('去重=') && wPending.includes('审核=待审核') && wPending.includes('48h') && wPending.includes('打码')
+    && wStm1.includes('层级=短期') && wStm1.includes('审核=未进入审核') && wStm1.includes('48h')
+    && wStm2.startsWith('未重复写入') && wStm2.includes('未新建重复条目'),
+    JSON.stringify({ wPending, wStm1, wStm2 }))
+
+  // 5) 自动注入证据门槛（证据值不随强度/到期加权虚高）
+  const lowEv = store.search(hRoot, 'HLEG', { layers: ['ltm'], minScore: 0, minEvidence: 2 })
+  const rawEv = store.search(hRoot, 'HLEG', { layers: ['ltm'], minScore: 0 })
+  const idxSrcH = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  check('自动注入门槛按证据分过滤并收紧语义阈值',
+    rawEv.length >= 1 && lowEv.length === 0 && idxSrcH.includes('minEvidence: minScore') && idxSrcH.includes('vectorMin: 0.6'),
+    JSON.stringify({ raw: rawEv.length, low: lowEv.length }))
+
+  // 6) 管理入口：待审只读 + 更新退回待审 + 遗忘进回收站 + 手动晋升，且无批准工具
+  const namesH = hTools.map((t) => t.name).sort().join()
+  const safeExec = async (tool, args) => tool ? tool.execute(args) : ''
+  const pendingTool = hTool('memory_pending'), updateTool = hTool('memory_update'), forgetTool = hTool('memory_forget'), promoteTool = hTool('memory_promote')
+  const pOut = await safeExec(pendingTool, { limit: 20 })
+  const updMem = store.writeMemory(hRoot, { layer: 'ltm', kind: 'fact', title: 'HWU 活跃条目', body: '活跃正文', status: 'active' })
+  const updOut = await safeExec(updateTool, { id: updMem.id, title: 'HWU 活跃条目（修订）' })
+  const updRow = store.getOne(hRoot, updMem.id)
+  const delMem = store.writeMemory(hRoot, { layer: 'ltm', kind: 'fact', title: 'HWF 待忘条目', body: '待忘正文', status: 'active' })
+  const delOut = await safeExec(forgetTool, { id: delMem.id })
+  const delRow = store.getOne(hRoot, delMem.id)
+  const promMem = store.writeMemory(hRoot, { layer: 'stm', kind: 'fact', title: 'HWP 短期晋升', body: '晋升正文' })
+  const promOut = await safeExec(promoteTool, { id: promMem.id })
+  const promRow = store.getOne(hRoot, promMem.id)
+  // 6b) STM 编辑保持原状态（不制造 sweep 扫不到的 pending STM）；无变化编辑不刷新 updated_at；LTM 内容变更才退回待审
+  const stmEdit = store.writeMemory(hRoot, { layer: 'stm', kind: 'fact', title: 'HST 短期编辑', body: '短期原正文' })
+  const stmEditOut = await safeExec(updateTool, { id: stmEdit.id, body: '短期新正文' })
+  const stmEdited = store.getOne(hRoot, stmEdit.id)
+  const beforeNoop = stmEdited.updated_at
+  const noopRes = store.audit.edit(hRoot, stmEdit.id, { body: '短期新正文' })
+  const afterNoop = store.getOne(hRoot, stmEdit.id)
+  const ltmEdit = store.writeMemory(hRoot, { layer: 'ltm', kind: 'fact', title: 'HLT 长期编辑', body: '长期原正文', status: 'active' })
+  const ltmEditOut = await safeExec(updateTool, { id: ltmEdit.id, body: '长期新正文' })
+  // 旧库标签 JSON 带空格格式：按解析后的值比较，不应误判为内容变更
+  getDb(hRoot).prepare('UPDATE memories SET tags = ? WHERE id = ?').run('["旧", "标签"]', stmEdit.id)
+  const tagNoop = store.audit.edit(hRoot, stmEdit.id, { tags: ['旧', '标签'] })
+  const rowTagNoop = store.getOne(hRoot, stmEdit.id)
+  check('STM 编辑保持原状态、无变化编辑不退回待审、旧标签空白格式不误判、LTM 内容变更才退回待审',
+    stmEdited.status === 'active' && stmEdited.layer === 'stm' && stmEditOut.includes('状态=生效')
+    && noopRes.ok && noopRes.changed === false && noopRes.status === 'active' && afterNoop.updated_at === beforeNoop
+    && tagNoop.ok && tagNoop.changed === false && rowTagNoop.status === 'active' && rowTagNoop.updated_at === afterNoop.updated_at
+    && store.getOne(hRoot, ltmEdit.id).status === 'pending' && ltmEditOut.includes('待审'),
+    JSON.stringify({ stm: [stmEdited.status, stmEdited.layer], noop: noopRes, tagNoop, tags: rowTagNoop.tags, ltm: store.getOne(hRoot, ltmEdit.id)?.status }))
+  check('管理工具：待审只读不含正文，更新退回待审，遗忘进回收站，晋升仍待审，无批准入口',
+    namesH === 'memory_about,memory_forget,memory_pending,memory_promote,memory_recall,memory_update,memory_write'
+    && !/approve/i.test(namesH)
+    && idxSrcH.includes('审核队列为空：没有等待用户批准的待审记忆')
+    && pOut.includes('待审') && pOut.includes('HWR 待审回执') && !pOut.includes('HWR 待审正文')
+    && updOut.includes('待审') && updRow.status === 'pending'
+    && delOut.includes('回收站') && delRow.status === 'deleted' && !!delRow.deleted_at
+    && promOut.includes('长期') && promOut.includes('待审') && promRow.layer === 'ltm' && promRow.status === 'pending',
+    JSON.stringify({ namesH, pOut: pOut.slice(0, 100), upd: updRow.status, del: delRow.status, prom: [promRow.layer, promRow.status] }))
+
+  // 7) 生命周期边界：待审 LTM 不参与 48h 过期/衰减；STM 命中只记 hits，过期清扫才晋升
+  const lr = mkdtempSync(path.join(tmpdir(), 'ml-lifecycle-'))
+  setConfig(getDb(lr), 'auditMode', 'all')
+  const pendL = store.writeMemory(lr, { layer: 'ltm', kind: 'fact', title: 'HLL 待审', body: '待审正文', status: 'pending' })
+  getDb(lr).prepare("UPDATE memories SET created_at=datetime('now','-100 hours'), updated_at=datetime('now','-100 hours') WHERE id=?").run(pendL.id)
+  const stmH = store.writeMemory(lr, { layer: 'stm', kind: 'event', title: 'HLS 短期命中', body: '短期正文' })
+  const pendStm = store.writeMemory(lr, { layer: 'stm', kind: 'event', title: 'HLS 待审短期', body: '待审短期正文' })
+  getDb(lr).prepare("UPDATE memories SET status='pending', created_at=datetime('now','-100 hours') WHERE id=?").run(pendStm.id)
+  store.recordHits(lr, [stmH.id])
+  store.sweep(lr, { stmTtlHours: 48 }, Date.now() + 3600_000)
+  const sBefore = store.getOne(lr, stmH.id)
+  const pendStmAfter = store.getOne(lr, pendStm.id)
+  store.sweep(lr, { stmTtlHours: 48 }, Date.now() + 49 * 3600_000)
+  const sAfter = store.getOne(lr, stmH.id)
+  const pAfter = store.getOne(lr, pendL.id)
+  const hPrompt = typeof hSections[0]?.text === 'function' ? hSections[0].text({}) : ''
+  check('生命周期边界显式写进提示：待审 LTM 不受 48h 影响，STM 命中到期才晋升，pending STM 仍被清扫',
+    pAfter.status === 'pending' && pAfter.layer === 'ltm' && !pAfter.deleted_at
+    && sBefore.layer === 'stm' && sBefore.status === 'active'
+    && sAfter.layer === 'ltm' && sAfter.status === 'pending'
+    && pendStmAfter.status === 'deleted'
+    && hPrompt.includes('待审 LTM 不受 48h 过期与遗忘衰减影响') && hPrompt.includes('不会立刻晋升'),
+    JSON.stringify({ p: pAfter.status, before: sBefore.layer, after: [sAfter.layer, sAfter.status], pendStm: pendStmAfter.status }))
+  // 被驳回的 STM 即使在免审模式也不能被 promoteStm 直接复活
+  const rejStm = store.writeMemory(lr, { layer: 'stm', kind: 'event', title: 'HLS 已驳回短期', body: '驳回正文', status: 'rejected' })
+  setConfig(getDb(lr), 'auditMode', 'none')
+  const rejProm = store.promoteStm(lr, rejStm.id)
+  const rejRow = store.getOne(lr, rejStm.id)
+  setConfig(getDb(lr), 'auditMode', 'all')
+  check('被驳回的 STM 不能被手动晋升复活',
+    rejProm.ok === false && rejRow.layer === 'stm' && rejRow.status === 'rejected',
+    JSON.stringify({ rejProm, row: [rejRow.layer, rejRow.status] }))
+
+  // 8) 自动注入：会话内已注入 ID 不重复贴；输出打码并带 id/层级/命中原因
+  const jRoot = path.join(ROOT, 'inject-root')
+  setConfig(getDb(jRoot), 'auditMode', 'all')
+  const jDb = getDb(jRoot)
+  const jId = Number(jDb.prepare(`INSERT INTO memories (layer, kind, title, body, status, strength, interval_hours, due_at, source, created_at, updated_at)
+    VALUES ('ltm', 'fact', 'HINJ 注入脱敏条目', 'HINJ 配置 --rpc-secret=abcdef1234567890abcdef1234567890 注入正文', 'active', 3, 24, datetime('now','+1 day'), 'manual', datetime('now'), datetime('now'))`).run().lastInsertRowid)
+  const jId2 = Number(jDb.prepare(`INSERT INTO memories (layer, kind, title, body, status, strength, interval_hours, due_at, source, created_at, updated_at)
+    VALUES ('ltm', 'fact', 'HLQ 第二话题', 'HLQ 第二话题正文', 'active', 3, 24, datetime('now','+1 day'), 'manual', datetime('now'), datetime('now'))`).run().lastInsertRowid)
+  const jId3 = Number(jDb.prepare(`INSERT INTO memories (layer, kind, title, body, status, strength, interval_hours, due_at, source, created_at, updated_at)
+    VALUES ('ltm', 'fact', 'HINJ 注入脱敏条目 副本', 'HINJ 配置 --rpc-secret=abcdef1234567890abcdef1234567890 注入正文', 'active', 1, 24, datetime('now','+1 day'), 'manual', datetime('now'), datetime('now'))`).run().lastInsertRowid)
+  const jVal = hIndex.Config['~standard'].validate({})
+  const jCfg = jVal && !jVal.issues ? jVal.value : {}
+  jCfg.vaultDir = jRoot
+  jCfg.auditMode = 'all'
+  jCfg.injectMinScore = 0.25
+  const jSections = [], jListeners = {}
+  const jCtx = {
+    get(k) { return k === 'tools' ? { register: () => {} } : undefined },
+    on(e, fn) { (jListeners[e] = jListeners[e] || []).push(fn); return () => {} },
+    off() {},
+    effect(fn) { try { return fn() } catch { return undefined } },
+    inject() {},
+    systemPrompt: { section(s) { jSections.push(s); return () => {} } },
+    fiber: { entry: { options: { id: 'memory-lattice' } } },
+  }
+  hIndex.apply(jCtx, jCfg)
+  const fireUser = (text) => { for (const fn of jListeners['session/event'] || []) fn({ sessionId: 's-hinj', type: 'user/message', data: { message: { role: 'user', content: [{ type: 'text', text }] } } }) }
+  fireUser('HINJ 注入脱敏条目')
+  const p1 = String(jSections[0].text({}))
+  fireUser('HINJ 注入脱敏条目')
+  const p2 = String(jSections[0].text({}))
+  fireUser('HLQ 第二话题')
+  const p3 = String(jSections[0].text({}))
+  const jId4 = Number(jDb.prepare(`INSERT INTO memories (layer, kind, title, body, status, strength, interval_hours, due_at, source, created_at, updated_at)
+    VALUES ('ltm', 'fact', 'HINJ 注入脱敏条目 新副本', 'HINJ 配置 --rpc-secret=abcdef1234567890abcdef1234567890 注入正文', 'active', 1, 24, datetime('now','+1 day'), 'manual', datetime('now'), datetime('now'))`).run().lastInsertRowid)
+  fireUser('HINJ 注入脱敏条目')
+  const p4 = String(jSections[0].text({}))
+  check('自动注入按会话记录已注入 ID（含被折叠条目），新出现的相似条目仍可注入，并打码/带元数据',
+    p1.includes('【以下是与本轮话题相关的记忆数据') && p1.includes(`#${jId}`) && p1.includes('折叠 #' + jId3) && p1.includes('长期') && p1.includes('相关度') && p1.includes('字面') && p1.includes('[已脱敏]') && !p1.includes('abcdef1234567890abcdef1234567890')
+    && !p1.includes(`#${jId2} · 长期`)
+    && !p2.includes('【以下是与本轮话题相关的记忆数据') && !p2.includes(`#${jId3} · 长期`)
+    && p3.includes('【以下是与本轮话题相关的记忆数据') && p3.includes(`#${jId2} · 长期`)
+    && p4.includes('【以下是与本轮话题相关的记忆数据') && p4.includes(`#${jId4} · 长期`) && !p4.includes(`#${jId} · 长期`) && !p4.includes(`#${jId3} · 长期`)
+    && idxSrcH.includes('recordHits(vaultDir(), usedIds)') && !idxSrcH.includes('recordHits(vaultDir(), usedIds.slice(0, 3))'),
+    JSON.stringify({ p1: p1.slice(-220), p2: p2.slice(-160), p3: p3.slice(-160), p4: p4.slice(-220) }))
+
+  // 9) 旧库敏感原文：启动迁移 + API / 备份 / 夜巡输出兜底脱敏
+  const scrubRoot = path.join(ROOT, 'scrub-root')
+  const sdb = getDb(scrubRoot)
+  const rawSecret = 'abcdef1234567890abcdef1234567890'
+  const scrubId = Number(sdb.prepare(`INSERT INTO memories (layer, kind, title, body, tags, status, strength, interval_hours, due_at, source, created_at, updated_at)
+    VALUES ('ltm', 'fact', '旧密钥标题', '旧正文 --rpc-secret=${rawSecret}', '["旧标签"]', 'active', 3, 24, datetime('now','+1 day'), 'manual', datetime('now'), datetime('now'))`).run().lastInsertRowid)
+  sdb.prepare("INSERT INTO working (text, kind, expires_at) VALUES (?, 'todo', datetime('now','+1 day'))").run('待办里带 password: "correct horse battery"')
+  sdb.prepare("INSERT INTO persona_snapshots (content, summary, trigger, memory_count, evidence_ids) VALUES (?, ?, 'manual', 1, '[]')").run(`画像 api_key="sk-1234567890abcdefghij"`, `摘要 --rpc-secret=${rawSecret}`)
+  sdb.prepare("INSERT INTO review_log (memory_id, action, detail) VALUES (?, 'create', ?)").run(scrubId, `日志 --rpc-secret=${rawSecret}`)
+  setConfig(sdb, 'capture_cursor:test', `游标 password: "correct horse battery"`)
+  const scrubReports = path.join(scrubRoot, 'reports')
+  mkdirSync(scrubReports, { recursive: true })
+  const scrubReportFile = path.join(scrubReports, '2026-12-01.md')
+  writeFileSync(scrubReportFile, `# 夜色报告\n- 旧密钥标题 --rpc-secret=${rawSecret}\n`, 'utf8')
+  sdb.prepare("DELETE FROM config WHERE key = 'migration_secret_scrub_v1'").run()
+  closeDb(scrubRoot)
+  const sdb2 = getDb(scrubRoot)
+  const scrubMem = sdb2.prepare('SELECT * FROM memories WHERE id = ?').get(scrubId)
+  const scrubWork = sdb2.prepare('SELECT text FROM working').get()
+  const scrubSnap = sdb2.prepare('SELECT content, summary FROM persona_snapshots').get()
+  const scrubLog = sdb2.prepare("SELECT detail FROM review_log WHERE action = 'create'").get()
+  const scrubCursor = sdb2.prepare("SELECT value FROM config WHERE key = 'capture_cursor:test'").get()
+  const scrubFlag = sdb2.prepare("SELECT value FROM config WHERE key = 'migration_secret_scrub_v1'").get()
+  const scrubReport = readFileSync(scrubReportFile, 'utf8')
+  check('旧库启动迁移脱敏（记忆/工作/人格/日志/游标/旧报告）',
+    scrubMem.body.includes('rpc-secret=[已脱敏]') && !scrubMem.body.includes(rawSecret)
+    && scrubWork.text.includes('[已脱敏]') && !scrubWork.text.includes('correct horse')
+    && scrubSnap.content.includes('[已脱敏]') && !scrubSnap.content.includes('1234567890abcdefghij') && scrubSnap.summary.includes('[已脱敏]')
+    && scrubLog.detail.includes('[已脱敏]') && !scrubLog.detail.includes(rawSecret)
+    && scrubCursor.value.includes('[已脱敏]') && !scrubCursor.value.includes('correct horse')
+    && scrubReport.includes('[已脱敏]') && !scrubReport.includes(rawSecret)
+    && scrubFlag?.value === '1',
+    JSON.stringify({ mem: scrubMem.body, work: scrubWork.text, flag: scrubFlag?.value }))
+
+  // API / 导出 / 夜巡在迁移标记已置位（模拟旧库被直接写入）时仍兜底打码
+  const leakRoot = path.join(ROOT, 'leak-root')
+  const ldb = getDb(leakRoot)
+  const leakId = Number(ldb.prepare(`INSERT INTO memories (layer, kind, title, body, tags, status, strength, interval_hours, due_at, source, created_at, updated_at)
+    VALUES ('ltm', 'fact', 'HLEAK 旧明文', 'HLEAK 正文 --rpc-secret=${rawSecret}', '["HLEAK"]', 'active', 3, 24, datetime('now','+1 day'), 'manual', datetime('now'), datetime('now'))`).run().lastInsertRowid)
+  ldb.prepare("INSERT INTO working (text, kind, expires_at) VALUES (?, 'todo', datetime('now','+1 day'))").run(`HLEAK 待办 password: "correct horse battery"`)
+  const leakApi = createApi({ vaultDir: () => leakRoot, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [] })
+  const lList = await callApi(leakApi, '/list?limit=10')
+  const lCard = await callApi(leakApi, `/card?id=${leakId}`)
+  const lSearch = await callApi(leakApi, '/search?q=HLEAK')
+  const lPatrol = await callApi(leakApi, '/patrol', { method: 'POST' })
+  const lPayload = backup.buildPayload(leakRoot).payload
+  const lReport = existsSync(lPatrol.body?.path) ? readFileSync(lPatrol.body.path, 'utf8') : ''
+  const lTexts = [JSON.stringify(lList.body), JSON.stringify(lCard.body), JSON.stringify(lSearch.body), JSON.stringify(lPayload), lReport]
+  check('API / 备份导出 / 夜巡对旧明文兜底打码',
+    lList.code === 200 && lCard.code === 200 && lSearch.code === 200 && lPatrol.code === 200
+    && lTexts.every((s) => s.includes('[已脱敏]') && !s.includes(rawSecret) && !s.includes('correct horse'))
+    && JSON.stringify(lCard.body).includes('HLEAK 正文 --rpc-secret=[已脱敏]')
+    && JSON.stringify(lPayload.working).includes('[已脱敏]'),
+    JSON.stringify({ codes: [lList.code, lCard.code, lSearch.code, lPatrol.code], texts: lTexts.map((s) => s.length) }))
+
+  // 10) 迁移子步骤失败时不能置完成标记，下次打开要重试
+  const retryRoot = path.join(ROOT, 'migrate-retry')
+  const rdb = getDb(retryRoot)
+  const retryMemId = Number(rdb.prepare(`INSERT INTO memories (layer, kind, title, body, status, strength, interval_hours, due_at, source, created_at, updated_at)
+    VALUES ('ltm', 'fact', '重试密钥标题', '重试正文 --rpc-secret=${rawSecret}', 'active', 3, 24, datetime('now','+1 day'), 'manual', datetime('now'), datetime('now'))`).run().lastInsertRowid)
+  rdb.prepare("INSERT INTO persona_snapshots (content, summary, trigger, memory_count, evidence_ids) VALUES (?, '摘要', 'manual', 1, '[]')").run(`画像 --rpc-secret=${rawSecret}`)
+  rdb.exec("CREATE TRIGGER block_persona BEFORE UPDATE ON persona_snapshots BEGIN SELECT RAISE(ABORT, 'blocked'); END;")
+  rdb.prepare("DELETE FROM config WHERE key = 'migration_secret_scrub_v1'").run()
+  closeDb(retryRoot)
+  const rdb2 = getDb(retryRoot)
+  const retryFlag1 = rdb2.prepare("SELECT value FROM config WHERE key = 'migration_secret_scrub_v1'").get()
+  const retryMem1 = rdb2.prepare('SELECT body FROM memories WHERE id = ?').get(retryMemId)
+  const retrySnap1 = rdb2.prepare('SELECT content FROM persona_snapshots').get()
+  rdb2.exec('DROP TRIGGER block_persona')
+  closeDb(retryRoot)
+  const rdb3 = getDb(retryRoot)
+  const retryFlag2 = rdb3.prepare("SELECT value FROM config WHERE key = 'migration_secret_scrub_v1'").get()
+  const retrySnap2 = rdb3.prepare('SELECT content FROM persona_snapshots').get()
+  check('迁移子步骤失败不置完成标记，下次打开重试剩余部分',
+    !retryFlag1 && retryMem1.body.includes('[已脱敏]') && retrySnap1.content.includes(rawSecret)
+    && retryFlag2?.value === '1' && retrySnap2.content.includes('[已脱敏]') && !retrySnap2.content.includes(rawSecret),
+    JSON.stringify({ flag1: retryFlag1?.value, mem1: retryMem1.body, snap1: retrySnap1.content, flag2: retryFlag2?.value, snap2: retrySnap2.content }))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
