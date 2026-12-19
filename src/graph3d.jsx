@@ -4,6 +4,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { starBrightness, starHalo, starRadiusFactor } from './starlight.js'
 import { project3 } from './nebula.js'
+import { DEFAULT_LANGUAGE, translate } from './i18n.js'
 
 // #rrggbb + alpha(0..1) → rgba()，用于类别云团 / 光晕的半透明径向渐变
 function hexA(hex, a) {
@@ -35,13 +36,15 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath()
 }
 
-const KIND_LABEL = { knowledge: '知识', decision: '决策', mistake: '踩坑', preference: '偏好', goal: '目标', trait: '特质', event: '事件', fact: '事实' }
+const KIND_LABEL = { knowledge: 'kind.knowledge', decision: 'kind.decision', mistake: 'kind.mistake', preference: 'kind.preference', goal: 'kind.goal', trait: 'kind.trait', event: 'kind.event', fact: 'kind.fact' }
 const KIND_COLOR = { knowledge: '#4f7dff', decision: '#2dd4a7', mistake: '#ff5d6c', preference: '#b06cff', goal: '#ffb02e', trait: '#ff6bb0', event: '#8b95b0', fact: '#22c8e6' }
 
 const VIEW0 = { yaw: 0.55, pitch: 0.24, zoom: 1 }
 
-export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, showLabels = true, paused = false, resetSignal = 0 }) {
+export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, showLabels = true, paused = false, resetSignal = 0, t }) {
   const canvasRef = useRef(null)
+  const tRef = useRef(t || ((key) => translate(DEFAULT_LANGUAGE, key)))
+  useEffect(() => { tRef.current = t || ((key) => translate(DEFAULT_LANGUAGE, key)) }, [t])
   // 选中/开关/暂停/重置走 ref：主 effect 只在 data 变化时重建布局，点星球或切开关不重置视角
   const optsRef = useRef({ selectedId, autoRotate, showLabels, paused, resetSignal })
   useEffect(() => { optsRef.current = { selectedId, autoRotate, showLabels, paused, resetSignal } }, [selectedId, autoRotate, showLabels, paused, resetSignal])
@@ -330,7 +333,8 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
           if (!list.length) continue
           let minX = Infinity, maxX = -Infinity, minY = Infinity
           for (const p of list) { if (p.sx < minX) minX = p.sx; if (p.sx > maxX) maxX = p.sx; if (p.sy < minY) minY = p.sy }
-          const text = `${KIND_LABEL[kinds[c.k]] || kinds[c.k]} · ${list.length}`
+          const kindKey = KIND_LABEL[kinds[c.k]]
+          const text = `${kindKey ? tRef.current(kindKey) : kinds[c.k]} · ${list.length}`
           ctx.font = '600 12px sans-serif'
           const tw = ctx.measureText(text).width
           const w = tw + 28, h = 22
@@ -551,7 +555,7 @@ export function NebulaGraph({ data, onSelect, selectedId, autoRotate = true, sho
     }
   }, [data])
 
-  if (!data?.nodes?.length) return <div className="ml-empty ml-empty-dark">记忆还太少，画不出星云 —— 聊几轮天再来。</div>
+  if (!data?.nodes?.length) return <div className="ml-empty ml-empty-dark">{(t || ((key) => translate(DEFAULT_LANGUAGE, key)))('graph.tooFew')}</div>
   // 内层无高度（100% 填满调用方给的 wrap）—— 踩过双层 .ml-graph-wrap 嵌套把画布卡死在 420 的坑
   // 图例与操作提示由外围面板渲染（画布只负责深空星云本身，不叠玻璃条遮挡星球）
   return (

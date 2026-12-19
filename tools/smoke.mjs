@@ -22,6 +22,7 @@ import { groupByKind } from '../src/group.js'
 import { createPager } from '../src/pager.js'
 import { project3 } from '../src/nebula.js'
 import { curveScale, curveY } from '../src/curve.js'
+import * as i18n from '../src/i18n.js'
 import { spawnSync } from 'node:child_process'
 
 let pass = 0, fail = 0
@@ -1466,7 +1467,7 @@ console.log('\n[18] 自动定时备份：目录越界回落 / 口令不落盘 / 
   check('回收站是独立选项卡', /'recycle'/.test(tabsBlock) && /tab === 'recycle'/.test(csrc), tabsBlock.slice(0, 160))
   // issue #1 附带问题：连接失败被静默渲染成空面板，用户以为记忆没了
   check('面板连接失败显形（不静默成空状态）',
-    csrc.includes('连接记忆库失败') && csrc.includes('这不代表记忆为空') && /setConnError\(d\.error/.test(csrc))
+    csrc.includes("tr('error.connFailed'") && csrc.includes('localizeServerError(connError, effectiveLanguage)') && /setConnError\(d\.error/.test(csrc))
   check('记忆页的状态筛选里不再重复出现回收站', !/value="deleted"/.test(csrc))
 }
 
@@ -1724,7 +1725,7 @@ console.log('\n[18] review fixes')
   const byKind = store.listPage(rfRoot, { status: 'pending', kind: 'knowledge' })
   check('审核筛选按来源/关键词/类型', bySource.total === 1 && byQ.total === 1 && byKind.total === 1
     && bySource.items[0].title.includes('乙') && byQ.items[0].title.includes('甲'))
-  check('审核页有筛选控件', clientSrc.includes('reviewFilter') && clientSrc.includes('搜索待审'))
+  check('审核页有筛选控件', clientSrc.includes('reviewFilter') && clientSrc.includes('review.searchPlaceholder'))
 
   // 审核排序：时间（创建/更新）与强度；非法排序回退默认、不能拼 SQL
   const rfDb = getDb(rfRoot)
@@ -1763,7 +1764,7 @@ console.log('\n[18] review fixes')
     JSON.stringify({ apiSorted: idsOf(apiSorted.body || {}), apiSince: idsOf(apiSince.body || {}) }))
   const reviewUi = clientSrc.slice(clientSrc.indexOf("tab === 'review' &&"), clientSrc.indexOf("tab === 'persona' &&"))
   check('审核页筛选支持排序/时间范围/全部来源/分组切换',
-    reviewUi.includes('aria-label="排序方式"') && reviewUi.includes('reviewFilter.sort') && reviewUi.includes('reviewFilter.range')
+    reviewUi.includes("aria-label={tr('filter.sortAria')}") && reviewUi.includes('reviewFilter.sort') && reviewUi.includes('reviewFilter.range')
     && reviewUi.includes('Object.entries(SOURCE_LABEL)') && reviewUi.includes("reviewGroup === 'kind'")
     && /groupByKind\(reviewItems\)/.test(reviewUi) && clientSrc.includes('reviewRangeSince(reviewFilter.range)'))
   check('审核页搜索防抖且清除筛选重置全部条件',
@@ -1788,7 +1789,7 @@ console.log('\n[18] review fixes')
     JSON.stringify({ pct: pctHit.items.map((x) => x.title), under: underHit.items.map((x) => x.title), slash: slashHit.total }))
   const listUi = clientSrc.slice(clientSrc.indexOf("tab === 'list' &&"), clientSrc.indexOf("tab === 'recycle' &&"))
   check('记忆列表筛选支持排序/防抖/清除',
-    listUi.includes('aria-label="排序方式"') && listUi.includes('listFilterActive') && listUi.includes('clearList')
+    listUi.includes("aria-label={tr('filter.sortAria')}") && listUi.includes('listFilterActive') && listUi.includes('clearList')
     && clientSrc.includes('const [listQDraft, setListQDraft]')
     && /const q = listQDraft\.trim\(\)\n      setFilter\(\(f\) => \(f\.q === q \? f : \{ \.\.\.f, q \}\)\)/.test(clientSrc))
 }
@@ -1937,7 +1938,7 @@ console.log('\n[20] remaining defect fixes')
   const storeSrc = readFileSync(new URL('../lib/store.js', import.meta.url), 'utf8')
   check('前端加载失败显形（loadFail + 错误条 + 重试）',
     /const \[paneError, setPaneError\]/.test(clientSrc) && /const loadFail = useCallback/.test(clientSrc)
-    && /if \(!d\?\.ok\) setPaneError\(String\(d\?\.error \|\| '未知错误'\)\)/.test(clientSrc)
+    && /if \(!d\?\.ok\) setPaneError\(String\(d\?\.error \|\| translate\(activeUiLanguage, 'error\.unknown'\)\)\)/.test(clientSrc)
     && (clientSrc.match(/loadFail\(d\)/g) || []).length >= 8 && /!!paneError &&/.test(clientSrc))
   check('前端概览刷新与清空后刷新',
     /if \(tab === 'overview'\) \{ loadOverview\(\); loadPatrol\(\); loadWorking\(\) \}/.test(clientSrc)
@@ -1949,7 +1950,7 @@ console.log('\n[20] remaining defect fixes')
     /role="button" tabIndex=\{0\}/.test(clientSrc) && /aria-expanded=\{open\}/.test(clientSrc)
     && (clientSrc.match(/role="dialog" aria-modal="true"/g) || []).length >= 2
     && (clientSrc.match(/e\.key === 'Escape'/g) || []).length >= 2
-    && /键盘 \/ 无障碍入口/.test(clientSrc))
+    && clientSrc.includes("tr('graph.nodeList'"))
   check('星云布局按类别分簇且跨簇斥力/拉力不参与排布',
     (graphSrc.match(/if \(clusterOf\.get\(a\.kind\) !== clusterOf\.get\(b\.kind\)\) continue/g) || []).length === 2
     && graphSrc.includes('ctx.quadraticCurveTo(') && graphSrc.includes('const cross = a.n.kind !== b.n.kind'))
@@ -1962,11 +1963,11 @@ console.log('\n[20] remaining defect fixes')
   check('星云自动适配画布并可重置视角',
     graphSrc.includes('const computeFit = () => {') && graphSrc.includes('const resetView = () => {')
     && graphSrc.includes("canvas.addEventListener('dblclick', onDblClick)")
-    && clientSrc.includes('重置视角') && clientSrc.includes('resetSignal={graphReset}')
+    && clientSrc.includes("tr('graph.resetView')") && clientSrc.includes('resetSignal={graphReset}')
     && clientSrc.includes('onClick={() => setGraphReset((n) => n + 1)}'))
   check('配置页数字输入保留字符串并校验范围',
     /stmTtlHours: String\(s\.stmTtlHours \?\? 48\)/.test(clientSrc) && /const NUM_RULES = \{/.test(clientSrc)
-    && /dedupThreshold: \[0\.05, 1,/.test(clientSrc) && /if \(raw === '' \|\| !Number\.isFinite\(n\) \|\| n < lo \|\| n > hi\) \{ setNumErr\(msg\); return \}/.test(clientSrc)
+    && /dedupThreshold: \[0\.05, 1,/.test(clientSrc) && /if \(raw === '' \|\| !Number\.isFinite\(n\) \|\| n < lo \|\| n > hi\) \{ setNumErr\(tr\(msgKey\)\); return \}/.test(clientSrc)
     && /patch\[k\] = n/.test(clientSrc))
 
   // ---------- 0.2.19 UI/UX（状态 chip / 曲线标注 / 配置分区 / 待办语义 / 卡片可读性 / 溢出 / 统计卡跳转） ----------
@@ -1980,8 +1981,8 @@ console.log('\n[20] remaining defect fixes')
     && clientSrc.includes('className="ml-cfg-grid"') && clientSrc.includes('className="ml-save-bar"')
     && !clientSrc.includes('**单向跨机同步**'))
   check('工作记忆行用类别 chip 而不是重复前缀',
-    clientSrc.includes("<em className=\"ml-chip\">{w.kind === 'promise' ? '承诺' : '待办'}</em>")
-    && !clientSrc.includes("{w.kind === 'promise' ? '答应过' : '待办'}："))
+    clientSrc.includes("<em className=\"ml-chip\">{w.kind === 'promise' ? tr('working.promise') : tr('working.todo')}</em>")
+    && !clientSrc.includes("'答应过'"))
   check('沉睡/驳回/回收站卡片只淡化标题不淡化操作',
     clientSrc.includes('.ml-card[data-status=deleted] .ml-card-title { opacity: .6; }')
     && clientSrc.includes('.ml-card[data-status=sleeping] .ml-card-title { opacity: .65; }')
@@ -2014,28 +2015,29 @@ console.log('\n[20] remaining defect fixes')
     && reviewUi2.includes('aria-expanded={!collapsed}')
     && reviewUi2.includes('onClick={() => setCollapsedGroups((prev) => ({ ...prev, [kind]: !prev[kind] }))}')
     && reviewUi2.includes('{!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}')
-    && reviewUi2.includes("{items.length} 条待审{collapsed ? ' · 已折叠' : ''}")
+    && reviewUi2.includes("tr('review.countPending', { n: formatNumber(")
+    && reviewUi2.includes("tr('review.collapsedSuffix')")
     && clientSrc.includes('.ml-kind-caret.ml-collapsed { transform: rotate(0deg); }'),
     reviewUi2.slice(0, 160))
   // ---------- G2-2 配置页 Dirty State / 离开保护 / 危险区 / 分区折叠 ----------
   check('配置页 Dirty State、重置入口与离开确认',
     clientSrc.includes('const [baseline, setBaseline] = useState(() => configFormFromSettings(s))')
     && clientSrc.includes('const dirty = JSON.stringify(form) !== JSON.stringify(baseline)')
-    && clientSrc.includes("dirty ? '有未保存的修改' : '配置已保存'")
+    && clientSrc.includes("dirty ? tr('config.unsaved') : tr('config.saved')")
     && clientSrc.includes('const resetForm = () => {\n    setForm(baseline)')
-    && clientSrc.includes('重置未保存修改')
-    && clientSrc.includes("if (tab === 'config' && cfgDirty && !window.confirm('配置有未保存的修改，离开后这些修改将丢失。确定离开配置页吗？')) return")
+    && clientSrc.includes("tr('config.reset')")
+    && clientSrc.includes("if (tab === 'config' && cfgDirty && !window.confirm(tr('config.leaveConfirm'))) return")
     && clientSrc.includes('onDirtyChange?.(dirty)') && clientSrc.includes('onDirtyChange?.(false)')
     && clientSrc.includes('onClick={() => switchTab(id)}') && clientSrc.includes('onBeforeUnload')
     && clientSrc.includes('onDirtyChange={setCfgDirty}'),
-    'dirty=' + clientSrc.includes('有未保存的修改'))
+    'dirty=' + clientSrc.includes("tr('config.unsaved')"))
   const dangerUi = clientSrc.slice(clientSrc.indexOf('className="ml-danger-zone"'), clientSrc.indexOf('className="ml-save-bar"'))
   const saveBarUi = clientSrc.slice(clientSrc.indexOf('className="ml-save-bar"'), clientSrc.indexOf('// ---------- 保留期限'))
   check('危险操作区独立且清空记忆库需二次确认',
-    clientSrc.includes('className="ml-danger-zone"') && dangerUi.includes('清空记忆库')
-    && dangerUi.includes("window.confirm('将硬删除全部记忆、人格快照、待办与审计日志，且不可恢复。确定继续？')")
-    && dangerUi.includes("window.confirm('再次确认：确定立即清空整个记忆库？此操作无法撤销。')")
-    && dangerUi.includes("confirm: 'CLEAR'") && !saveBarUi.includes('清空记忆库'),
+    clientSrc.includes('className="ml-danger-zone"') && dangerUi.includes("tr('config.wipeBtn')")
+    && dangerUi.includes("window.confirm(tr('config.wipeConfirm1'))")
+    && dangerUi.includes("window.confirm(tr('config.wipeConfirm2'))")
+    && dangerUi.includes("confirm: 'CLEAR'") && !saveBarUi.includes("tr('config.wipeBtn')"),
     'danger=' + dangerUi.length + ' savebar=' + saveBarUi.length)
   const cfgSecIds = ['capture', 'recall', 'retention', 'backup', 'transfer']
   check('五个配置分区可独立折叠',
@@ -2076,10 +2078,10 @@ console.log('\n[20] remaining defect fixes')
     && clientSrc.includes('translateY(1px);'),
     'dark-media=' + clientSrc.includes('@media (prefers-color-scheme: dark)'))
   check('顶部导航使用独立数量徽标与 ARIA 选中态',
-    clientSrc.includes('<div className="ml-tabs" role="tablist" aria-label="忆枢页面">')
+    clientSrc.includes('<div className="ml-tabs" role="tablist" aria-label={tr(\'nav.ariaLabel\')}>')
     && clientSrc.includes('role="tab" aria-selected={tab === id}')
     && clientSrc.includes("{label}{count ? <span className=\"ml-tab-count\">{count}</span> : null}")
-    && clientSrc.includes("['review', '审核', pendingCount]") && clientSrc.includes("['recycle', '回收站', recycleCount]")
+    && clientSrc.includes("['review', tr('tab.review'), pendingCount]") && clientSrc.includes("['recycle', tr('tab.recycle'), recycleCount]")
     && clientSrc.includes('.ml-tab.ml-on { background: var(--ml-accent-soft) !important; color: var(--ml-text) !important;')
     && clientSrc.includes('.ml-tab-count { display: inline-flex;')
     && clientSrc.includes('.ml-tab.ml-on .ml-tab-count { background: var(--ml-accent-fill); color: #fff; }'),
@@ -2088,7 +2090,7 @@ console.log('\n[20] remaining defect fixes')
   check('概览统计卡信息层级与可操作入口',
     clientSrc.includes('const jumpList = (patch) =>')
     && (clientSrc.match(/className="ml-stat ml-stat-btn"/g) || []).length === 4
-    && clientSrc.includes('<div className="ml-stat ml-stat-static" title="到期需复习的长期记忆数量">')
+    && clientSrc.includes('<div className="ml-stat ml-stat-static" title={tr(\'stats.dueTitle\')}>')
     && clientSrc.includes('className="ml-stat-label"') && clientSrc.includes('className="ml-stat-meta"')
     && clientSrc.includes('.ml-stat-btn:hover .ml-stat-meta i { transform: translateX(2px); }')
     && clientSrc.includes('.ml-stat-btn:active { transform: translateY(0); }')
@@ -2109,7 +2111,7 @@ console.log('\n[20] remaining defect fixes')
     && clientSrc.includes('className="ml-overview-col ml-overview-left"') && clientSrc.includes('className="ml-overview-col ml-overview-right"')
     && clientSrc.includes('className="ml-overview-subsection ml-queue-section"')
     && clientSrc.includes('<div className="ml-panel ml-working-panel">')
-    && clientSrc.includes('暂无待办或承诺。')
+    && clientSrc.includes("tr('working.empty')")
     && clientSrc.includes('className="ml-curve-empty" role="status"')
     && clientSrc.includes('fill="var(--ml-accent-soft)" stroke="none"')
     && clientSrc.includes('className="ml-panel-sub"'),
@@ -2140,9 +2142,8 @@ console.log('\n[20] remaining defect fixes')
     && clientSrc.includes('if (!append) setListLoading(true)')
     && clientSrc.includes('className="ml-list-loading" role="status"')
     && clientSrc.includes('className="ml-empty-state"')
-    && clientSrc.includes('已显示 {items.length} / 共 {itemsTotal} 条')
-    && clientSrc.includes('没有匹配筛选条件的记忆')
-    && clientSrc.includes('记忆库是空的'),
+    && clientSrc.includes("tr('list.shown'")
+    && clientSrc.includes("tr(listFilterActive ? 'list.emptyFilteredTitle' : 'list.emptyTitle')"),
     'list-toolbar/states ok')
   // ---------- G2-6 人格页与云图页体验 ----------
   check('人格页双栏层级与时间线选中/变化反馈',
@@ -2151,7 +2152,7 @@ console.log('\n[20] remaining defect fixes')
     && clientSrc.includes('const selected = persona.viewing?.id === s.id')
     && clientSrc.includes("className={'ml-snap' + (selected ? ' ml-snap-on' : '')} role=\"button\" tabIndex={0} aria-pressed={selected}")
     && clientSrc.includes('<span className="ml-snap-version">v{version}</span>')
-    && clientSrc.includes('<b className="ml-snap-time">{fmtStamp(s.created_at)}</b>')
+    && clientSrc.includes('<b className="ml-snap-time">{fmtStamp(s.created_at, effectiveLanguage)}</b>')
     && clientSrc.includes('PERSONA_TRIGGER_LABEL')
     && clientSrc.includes('/persona/snapshot?id=\' + s.id')
     && clientSrc.includes('<div className="ml-diff-head">')
@@ -2162,10 +2163,10 @@ console.log('\n[20] remaining defect fixes')
     clientSrc.includes('const [personaLoading, setPersonaLoading] = useState(false)')
     && clientSrc.includes('setPersonaLoading(true)') && clientSrc.includes('setPersonaLoading(false)')
     && clientSrc.includes('className="ml-persona-loading" role="status"')
-    && clientSrc.includes("还没有快照历史") && clientSrc.includes('当前没有参与合成的证据')
+    && clientSrc.includes("tr('persona.emptyTimelineTitle')") && clientSrc.includes("tr('persona.evidenceEmptyTitle')")
     && clientSrc.includes('<details className="ml-evidence-excluded">')
     && clientSrc.includes('body: { id: e.id } }') && clientSrc.includes('body: { id: e.id, exclude: false } }')
-    && clientSrc.includes('const fmtStamp = (v) => {'),
+    && clientSrc.includes('const fmtStamp = (v, lang = DEFAULT_LANGUAGE) => {'),
     'persona-states ok')
   check('云图深空状态/外围图例与节点信息交互',
     clientSrc.includes('const [graphLoading, setGraphLoading] = useState(false)')
@@ -2173,7 +2174,7 @@ console.log('\n[20] remaining defect fixes')
     && clientSrc.includes('className="ml-graph-state ml-graph-loading" role="status"')
     && clientSrc.includes('className="ml-graph-state ml-graph-error" role="alert"')
     && clientSrc.includes('className="ml-graph-state ml-graph-empty" role="status"')
-    && clientSrc.includes('<div className="ml-graph-legend" aria-label="星云图例与操作提示">')
+    && clientSrc.includes('<div className="ml-graph-legend" aria-label={tr(\'graph.legendAria\')}>')
     && !graphSrc.includes('ml-graph-legend')
     && clientSrc.includes('.ml-graph-main { height: 500px; }')
     && clientSrc.includes('aria-pressed={autoRotate} disabled={!graphHasNodes}')
@@ -2188,20 +2189,20 @@ console.log('\n[20] remaining defect fixes')
     clientSrc.includes('.ml-page-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }')
     && clientSrc.includes('.ml-page-title b { font-size: 15px; font-weight: 600; color: var(--ml-text); }')
     && (clientSrc.match(/ml-page-head/g) || []).length >= 8
-    && ['<b>概览</b>', '<b>记忆</b>', '<b>审核中心</b>', '<b>人格画像</b>', '<b>记忆星云</b>', '<b>配置</b>', '<b>回收站</b>', 'ml-about-title'].every((s) => clientSrc.includes(s))
+    && ['<b>{tr(\'overview.title\')}</b>', '<b>{tr(\'list.title\')}</b>', '<b>{tr(\'review.title\')}</b>', '<b>{tr(\'persona.title\')}</b>', '<b>{tr(\'graph.title\')}</b>', '<b>{tr(\'config.title\')}</b>', '<b>{tr(\'recycle.title\')}</b>', 'ml-about-title'].every((s) => clientSrc.includes(s))
     && clientSrc.includes('.ml-persona-head { margin-bottom: 0; }')
     && clientSrc.includes('.ml-page-head button {'),
     'page-heads ok')
   check('空态与分页跨页统一',
     clientSrc.includes('.ml-empty-state.ml-empty-compact { padding: 12px 8px; border: none; background: transparent; }')
-    && clientSrc.includes('<div className="ml-empty-state ml-empty-compact">每天 18 点后自动生成')
-    && clientSrc.includes('<div className="ml-empty-state ml-empty-compact">暂无待办或承诺。</div>')
-    && clientSrc.includes('审核队列是空的')
-    && clientSrc.includes('<b>回收站是空的</b>')
-    && clientSrc.includes('已显示 {reviewItems.length} / 共 {reviewTotal} 条待审')
-    && clientSrc.includes('已显示 {recycleItems.length} / 共 {recycleTotal} 条')
+    && clientSrc.includes('<div className="ml-empty-state ml-empty-compact">{tr(\'patrol.emptyHint\')}</div>')
+    && clientSrc.includes('<div className="ml-empty-state ml-empty-compact">{tr(\'working.empty\')}</div>')
+    && clientSrc.includes("tr(reviewFilterActive ? 'review.emptyFilteredTitle' : 'review.emptyTitle')")
+    && clientSrc.includes("<b>{tr('recycle.emptyTitle')}</b>")
+    && clientSrc.includes("tr('review.shown'")
+    && clientSrc.includes("tr('recycle.shown'")
     && !clientSrc.includes('已截断')
-    && clientSrc.includes('暂时读不到插件信息'),
+    && clientSrc.includes("tr('about.errorTitle')"),
     'empty+more ok')
   check('亮暗对比与弹窗外框盒模型一致',
     clientSrc.includes('.ml-snap .ml-snap-version { font-weight: 700; font-size: 12px; color: color-mix(in srgb, var(--ml-accent) 60%, var(--ml-text));')
@@ -2218,8 +2219,8 @@ console.log('\n[20] remaining defect fixes')
     && aboutApi.body.vaultDir === aboutRoot && /github\.com\/Lumivox-wiz\/memory-lattice/.test(aboutApi.body.repository || ''),
     JSON.stringify(aboutApi.body))
   check('关于页是独立选项卡并展示版本/隐私/数据位置',
-    /'about', '关于'/.test(clientSrc) && clientSrc.includes("tab === 'about' &&")
-    && clientSrc.includes('loadPluginInfo') && clientSrc.includes('数据与隐私') && clientSrc.includes('pluginInfo.vaultDir'))
+    /'about', tr\('tab\.about'\)/.test(clientSrc) && clientSrc.includes("tab === 'about' &&")
+    && clientSrc.includes('loadPluginInfo') && clientSrc.includes("tr('about.privacyTitle')") && clientSrc.includes('pluginInfo.vaultDir'))
   check('自动备份配置在面板可编辑',
     clientSrc.includes('backupAuto: s.backupAuto === true') && clientSrc.includes("bool('backupAuto'")
     && clientSrc.includes("num('backupIntervalHours'") && clientSrc.includes("num('backupKeep'")
@@ -2233,7 +2234,7 @@ console.log('\n[20] remaining defect fixes')
     clientSrc.includes('const loadStatus = useCallback(async (manual = false) =>')
     && clientSrc.includes('useEffect(() => { loadStatus() }, [loadStatus, cfg])')
     && clientSrc.includes('if (r.ok) await loadStatus()') && clientSrc.includes('const latestFile = files[0]')
-    && clientSrc.includes('刷新状态'))
+    && clientSrc.includes("t('backup.refreshStatus')"))
   // 导入会清掉备份水位：旧页面待确认的手动备份水位必须一起作废，否则确认后水位倒退
   const invRoot = mkdtempSync(path.join(tmpdir(), 'ml-pending-inv-'))
   store.writeMemory(invRoot, { layer: 'ltm', kind: 'knowledge', title: '待确认失效条目', body: '正文', status: 'active' })
@@ -2271,7 +2272,7 @@ console.log('\n[20] remaining defect fixes')
     && pgConfirm.code === 200 && pgConfirm.body.purged === 1 && !store.getOne(pgRoot, pgC.id) && !!store.getOne(pgRoot, pgA.id),
     JSON.stringify({ noConfirm: pgNoConfirm.code, confirm: pgConfirm.code, purged: pgConfirm.body.purged, active: !!store.getOne(pgRoot, pgA.id) }))
   check('回收站提供彻底删除与清空入口',
-    clientSrc.includes('onPurge={purgeOne}') && clientSrc.includes('彻底删除这条记忆？') && clientSrc.includes('清空回收站')
+    clientSrc.includes('onPurge={purgeOne}') && clientSrc.includes("t('card.confirmPurge')") && clientSrc.includes("tr('recycle.emptyBtn')")
     && clientSrc.includes("api('/purge'") && clientSrc.includes("confirm: 'PURGE'") && clientSrc.includes('className="ml-recycle-head"'))
 
   // B4 working skip 幂等（已完成的待办也不能重复导入）
@@ -2677,6 +2678,163 @@ console.log('\n[21] harness feedback')
     !retryFlag1 && retryMem1.body.includes('[已脱敏]') && retrySnap1.content.includes(rawSecret)
     && retryFlag2?.value === '1' && retrySnap2.content.includes('[已脱敏]') && !retrySnap2.content.includes(rawSecret),
     JSON.stringify({ flag1: retryFlag1?.value, mem1: retryMem1.body, snap1: retrySnap1.content, flag2: retryFlag2?.value, snap2: retrySnap2.content }))
+}
+
+// ============ 22. G3-1 国际化基础设施 ============
+console.log('\n[22] G3-1 i18n')
+{
+  const zhKeys = Object.keys(i18n.MESSAGES['zh-CN']).sort()
+  const enKeys = Object.keys(i18n.MESSAGES.en).sort()
+  const allFilled = [...Object.values(i18n.MESSAGES['zh-CN']), ...Object.values(i18n.MESSAGES.en)]
+    .every((v) => typeof v === 'string' && v.trim().length > 0)
+  check('国际化字典完整、翻译入口与宿主语言提取',
+    eq(zhKeys, enKeys) && allFilled
+    && eq(i18n.LANGUAGE_OPTIONS.map((o) => o.value), ['auto', 'zh-CN', 'en'])
+    && i18n.translate('en', 'language.label') === 'Interface language'
+    && i18n.translate('zh-CN', 'language.current', { language: 'English' }) === '当前生效：English'
+    && i18n.translate('fr', 'language.label') === '界面语言'
+    && i18n.translate('en', 'missing.key') === 'missing.key'
+    && i18n.normalizeLanguageTag('en-US') === 'en' && i18n.normalizeLanguageTag('zh') === 'zh-CN'
+    && i18n.normalizeLanguageTag('ja') === ''
+    && i18n.hostLanguageFromService({ getSnapshot: () => ({ active: 'en' }) }) === 'en'
+    && i18n.hostLanguageFromService({ getLocale: () => ({ active: 'zh-CN' }) }) === 'zh-CN'
+    && i18n.hostLanguageFromService(null) === ''
+    && i18n.hostLanguageFromDocument({ documentElement: { lang: 'en-US' } }) === 'en-US'
+    && i18n.readHostLanguage(undefined, { documentElement: { lang: 'en' } }) === 'en'
+    && i18n.readHostLanguage({ getSnapshot: () => ({ active: 'ja' }) }, { documentElement: { lang: 'en' } }) === 'ja',
+    JSON.stringify({ zhKeys, enKeys }))
+  check('语言识别优先级：手动选择 > DSH 宿主语言 > 简体中文回退',
+    i18n.resolveEffectiveLanguage('zh-CN', 'en') === 'zh-CN'
+    && i18n.resolveEffectiveLanguage('en', 'zh') === 'en'
+    && i18n.resolveEffectiveLanguage('auto', 'en') === 'en'
+    && i18n.resolveEffectiveLanguage('auto', 'en-US') === 'en'
+    && i18n.resolveEffectiveLanguage('auto', 'zh') === 'zh-CN'
+    && i18n.resolveEffectiveLanguage('auto', 'zh-CN') === 'zh-CN'
+    && i18n.resolveEffectiveLanguage('auto', 'ja') === 'zh-CN'
+    && i18n.resolveEffectiveLanguage('auto', 'fr-FR') === 'zh-CN'
+    && i18n.resolveEffectiveLanguage('auto', '') === 'zh-CN'
+    && i18n.resolveEffectiveLanguage('auto', undefined) === 'zh-CN'
+    && i18n.resolveEffectiveLanguage('bogus', 'en') === 'en'
+    && i18n.normalizeLanguagePreference('bogus') === 'auto')
+
+  const g3Index = await import('../index.js')
+  const gvDefault = g3Index.Config['~standard'].validate({})
+  const gvEn = g3Index.Config['~standard'].validate({ uiLang: 'en' })
+  const gvZh = g3Index.Config['~standard'].validate({ uiLang: 'zh-CN' })
+  const gvBad = g3Index.Config['~standard'].validate({ uiLang: 'fr' })
+  let g3Patch = null
+  const g3Settings = { uiLang: 'auto' }
+  const g3Handler = createApi({
+    vaultDir: () => ROOT, sessionToken: 'test-token',
+    getSettings: () => ({ ...g3Settings }), configKeys: ['uiLang'],
+    applySettings: async (patch) => { g3Patch = patch; Object.assign(g3Settings, patch) },
+  })
+  const g3Post = await callApi(g3Handler, '/config', { method: 'POST', body: { patch: { uiLang: 'en' } } })
+  const g3Get = await callApi(g3Handler, '/config')
+  check('界面语言进入插件设置 schema 并经 /config 持久化',
+    g3Index.Config.dict.uiLang?.type === 'union'
+    && g3Index.Config.dict.uiLang?.meta?.default === 'auto'
+    && !gvDefault.issues
+    && !gvEn.issues && !gvZh.issues
+    && !!gvBad.issues && gvBad.issues.length > 0
+    && g3Post.code === 200 && eq(g3Post.body.applied, ['uiLang'])
+    && g3Patch?.uiLang === 'en' && g3Get.code === 200 && g3Get.body?.settings?.uiLang === 'en',
+    JSON.stringify({ type: g3Index.Config.dict.uiLang?.type, def: g3Index.Config.dict.uiLang?.meta?.default, bad: !!gvBad.issues, post: g3Post.code, patch: g3Patch, get: g3Get.body?.settings }))
+
+  const g3Client = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const g3IndexSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  check('设置页语言选择器接入轻量字典、宿主 locale 与即时持久化',
+    g3Client.includes("import { LANGUAGE_OPTIONS, normalizeLanguagePreference, readHostLanguage, resolveEffectiveLanguage, translate } from './i18n.js'")
+    && g3Client.includes('export function App({ t, locale })')
+    && g3Client.includes('const [hostLanguage, setHostLanguage] = useState(() => readHostLanguage(locale))')
+    && g3Client.includes('off = locale.subscribe(() => setHostLanguage(readHostLanguage(locale)))')
+    && g3Client.includes('const effectiveLanguage = resolveEffectiveLanguage(languagePreference, hostLanguage)')
+    && g3Client.includes("api('/config', { method: 'POST', body: { patch: { uiLang: next } } })")
+    && g3Client.includes('className="ml-panel ml-lang-panel"')
+    && g3Client.includes("aria-label={tr('language.label')}")
+    && g3Client.includes('LANGUAGE_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{tr(opt.labelKey)}</option>)')
+    && g3Client.includes('t={tr} languagePreference={languagePreference} effectiveLanguage={effectiveLanguage} onLanguageChange={changeUiLanguage}')
+    && g3Client.includes('<App locale={localeService} />') && g3Client.includes('<SidebarButton locale={localeService} />')
+    && g3Client.includes("let localeService = ctx.locale || null")
+    && g3IndexSrc.includes("uiLang: z.union([z.const('auto'), z.const('zh-CN'), z.const('en')]).default('auto')"))
+}
+
+// ============ 23. G3-2 全站文案迁移 ============
+console.log('\n[23] G3-2 full-site i18n copy')
+{
+  const cSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const gSrc = readFileSync(new URL('../src/graph3d.jsx', import.meta.url), 'utf8')
+  const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
+  const cCode = stripComments(cSrc)
+  const gCode = stripComments(gSrc)
+  const usedKeys = new Set()
+  for (const re of [/(?<![\w.])(?:tr|t|tRef\.current)\(\s*'([a-zA-Z0-9_.-]+)'/g, /translate\([^,]+,\s*'([a-zA-Z0-9_.-]+)'/g]) {
+    for (const m of cSrc.matchAll(re)) usedKeys.add(m[1])
+    for (const m of gSrc.matchAll(re)) usedKeys.add(m[1])
+  }
+  for (const k of [...usedKeys]) if (k.endsWith('.')) usedKeys.delete(k)
+  const zh = i18n.MESSAGES['zh-CN'], en = i18n.MESSAGES.en
+  const missingUsed = [...usedKeys].filter((k) => !(k in zh) || !(k in en)).sort()
+  const interpEn = i18n.translate('en', 'list.shown', { shown: 3, total: 5 })
+  const interpZh = i18n.translate('zh-CN', 'list.shown', { shown: 3, total: 5 })
+  check('全站文案接入统一字典且无硬编码中文界面文案',
+    missingUsed.length === 0 && eq(Object.keys(zh).sort(), Object.keys(en).sort())
+    && !/[\u4e00-\u9fff]/.test(cCode) && !/[\u4e00-\u9fff]/.test(gCode)
+    && gSrc.includes("knowledge: 'kind.knowledge'") && gSrc.includes('tRef.current(kindKey)')
+    && cSrc.includes('t={tr}') && (cSrc.match(/<NebulaGraph /g) || []).length >= 2
+    && cSrc.includes("'config.providerEmpty'") && cSrc.includes("t('sidebar.modalCloseAria')")
+    && !/\{n\}/.test(interpEn) && !/\{shown\}/.test(interpZh) && interpEn.includes('3') && interpZh.includes('3'),
+    JSON.stringify({ used: usedKeys.size, missingUsed: missingUsed.slice(0, 6), zhCn: /[\u4e00-\u9fff]/.test(cCode), enCn: /[\u4e00-\u9fff]/.test(gCode), interpEn }))
+  check('日期与数字按当前语言格式化',
+    cSrc.includes('const fmtDate = (iso, lang = DEFAULT_LANGUAGE) => {')
+    && cSrc.includes('const fmtStamp = (v, lang = DEFAULT_LANGUAGE) => {')
+    && (cSrc.match(/new Intl\.DateTimeFormat\(intlLocale\(lang\)/g) || []).length >= 2
+    && (cSrc.match(/toLocaleString\(intlLocale\(lang\)\)/g) || []).length >= 2
+    && !cSrc.includes("toLocaleString('zh-CN')")
+    && i18n.intlLocale('en') === 'en-US' && i18n.intlLocale('zh-CN') === 'zh-CN'
+    && i18n.formatNumber(1234, 'en') === '1,234' && i18n.formatNumber(1234, 'zh-CN') === '1,234'
+    && i18n.formatNumber('n/a', 'en') === 'n/a')
+  check('动态错误与后端提示本地化',
+    i18n.localizeServerError('记忆不存在', 'en') === 'Memory not found'
+    && i18n.localizeServerError('记忆不存在', 'zh-CN') === '记忆不存在'
+    && i18n.localizeServerError('缺少或错误的会话令牌（先 POST /session 握手）', 'en').startsWith('Missing or invalid session token')
+    && i18n.localizeServerError('来源不同/未知：2 条删除清单已忽略，不会删除本地记录', 'en').includes('2 deletion records')
+    && i18n.localizeServerError('导入失败，已回滚（原数据未被破坏）：记忆不存在', 'en').includes('Memory not found')
+    && i18n.localizeServerError('未收录的内部错误', 'en') === '未收录的内部错误'
+    && cSrc.includes("tr('error.opFailed'") && cSrc.includes("tr('error.patrolFailed'")
+    && cSrc.includes('localizeServerError(connError, effectiveLanguage)')
+    && cSrc.includes('localizeServerError(paneError, effectiveLanguage)')
+    && cSrc.includes("const errText = (raw) => localizeServerError(raw || '', activeUiLanguage)")
+    && (cSrc.match(/localizeServerError\(/g) || []).length >= 12
+    && cSrc.includes("localizeServerError(autoRes.error || '', lang)"),
+    'localize=' + (cSrc.match(/localizeServerError\(/g) || []).length)
+}
+
+// ============ 24. G3-3 窄屏与英文长文案布局适配 ============
+console.log('\n[24] G3-3 narrow layout & long-copy i18n layout')
+{
+  const cSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const shortKeys = ['config.auditAll', 'config.auditNone', 'config.notSelectedNoOutbound', 'config.defaultModel', 'config.personaProviderNone', 'backup.modeFull', 'backup.modeIncremental', 'backup.passPlaceholder', 'import.passPlaceholder', 'import.modeSkip', 'import.modeMerge', 'import.modeNew', 'import.modeReplace', 'filter.allStatuses', 'review.searchPlaceholder']
+  const longOnes = shortKeys.filter((k) => i18n.translate('en', k).length > 34 || i18n.translate('zh-CN', k).length > 18)
+  check('窄屏与英文长文案布局适配',
+    cSrc.includes('.ml-card-head-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }')
+    && cSrc.includes('.ml-card-head { display: flex; align-items: center; gap: 6px; cursor: pointer; flex: 1 1 200px;')
+    && cSrc.includes('.ml-card-meta { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; align-items: center; }')
+    && cSrc.includes('.ml-config .ml-cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));')
+    && cSrc.includes('.ml-toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 99999;\n  width: max-content; max-width: calc(100vw - 24px); overflow-wrap: anywhere; text-align: center;')
+    && cSrc.includes('.ml-list-filters select { flex: 1 1 132px;')
+    && cSrc.includes('.ml-filter input[type=text], .ml-filter input:not([type]) { flex: 1; min-width: 160px;')
+    && cSrc.includes('.ml-import-row input[type="password"], .ml-import-row input[type="text"], .ml-import-row input:not([type]) {\n  flex: 1 1 160px; min-width: 0; }')
+    && cSrc.includes('.ml-q-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 12.5px; flex-wrap: wrap;')
+    && cSrc.includes('.ml-field small { color: var(--ml-text-2); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }')
+    && cSrc.includes('.ml-root code { overflow-wrap: anywhere; word-break: break-word; }')
+    && cSrc.includes('@media (max-width: 640px) {\n  .ml-filter input[type=text], .ml-filter input:not([type]) { flex: 1 1 100%; min-width: 0; width: 100%; }')
+    && cSrc.includes('@media (max-width: 380px) {\n  .ml-modal .ml-retention-head { grid-template-columns: 1fr 1fr; }')
+    && cSrc.includes('const shortName = (name, max = 28) => {')
+    && cSrc.includes("t('backup.firstFullHint')") && !cSrc.includes("t('backup.modeIncremental')}{watermark ? '' : t('backup.firstFullHint')}")
+    && longOnes.length === 0 && i18n.translate('en', 'config.auditAll') === 'Review long-term writes'
+    && i18n.translate('en', 'backup.modeFull') === 'Full — all data' && i18n.translate('en', 'filter.allStatuses') === 'All (no trash)',
+    JSON.stringify({ longOnes }))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

@@ -64,9 +64,9 @@ const cases = [
   { name: '备份计时退回每次启动清零', file: 'index.js', from: '    let lastAutoBackupAt = readBackupStamp()', to: '    let lastAutoBackupAt = 0', expect: '自动备份计时从库里读回（重启不重置）' },
   { name: '备份失败也推进计时（失败分支被去掉）', file: 'index.js', from: '        if (!r.ok) {\n          const why = r.skipped === \'passphrase-missing\'', to: '        if (false) {\n          const why = r.skipped === \'passphrase-missing\'', expect: '自动备份仅在成功后推进计时' },
   { name: '自动召回退回全局单例（跨会话串味）', file: 'index.js', from: '    const st = stateFor(resolveSid(sid))', to: "    const st = stateFor('default')", expect: '自动召回状态按会话隔离（Map + sid，非全局单例）' },
-  { name: '删除不再二次确认', file: 'src/client.jsx', from: "              if (!window.confirm('移到回收站？删除后仍可在「回收站」里恢复。')) return\n              onAct('delete', m)", to: "              onAct('delete', m)", expect: '删除前有二次确认' },
-  { name: '回收站没有恢复入口', file: 'src/client.jsx', from: "            {m.status === 'deleted' && <button onClick={() => onAct('restore', m)}>恢复</button>}\n", to: "", expect: '回收站有恢复入口' },
-  { name: '回收站不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', '回收站', recycleCount], ['about', '关于'],\n", to: "    ['about', '关于'],\n", expect: '回收站是独立选项卡' },
+  { name: '删除不再二次确认', file: 'src/client.jsx', from: "              if (!window.confirm(t('card.confirmDelete'))) return\n              onAct('delete', m)", to: "              onAct('delete', m)", expect: '删除前有二次确认' },
+  { name: '回收站没有恢复入口', file: 'src/client.jsx', from: "            {m.status === 'deleted' && <button onClick={() => onAct('restore', m)}>{t('common.restore')}</button>}\n", to: "", expect: '回收站有恢复入口' },
+  { name: '回收站不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', tr('tab.recycle'), recycleCount], ['about', tr('tab.about')],\n", to: "    ['about', tr('tab.about')],\n", expect: '回收站是独立选项卡' },
   // 从备份目录导入（跨机同步入口）
   { name: '备份目录读取不再校验文件名（路径穿越可过）', file: 'lib/backup.js', from: "  if (!BACKUP_FILE_RE.test(n)) throw new Error('备份文件名不合法')", to: "  if (false) throw new Error('备份文件名不合法')", expect: '文件名带路径分隔符被拒' },
   { name: '列目录不再只认自家文件', file: 'lib/backup.js', from: "      if (!BACKUP_FILE_RE.test(name)) continue", to: "      if (false) continue", expect: '列目录不认非自家文件' },
@@ -88,7 +88,7 @@ const cases = [
   // issue #1：dsh-app 应用壳代理剥掉来源头，面板握手 403 全空
   { name: '回环兜底被去掉（dsh-app 面板又全空）', file: 'lib/api.js', from: '  if (!origin && !fetchSite && isLoopbackHost(hostHeader)) return null', to: '  if (false) return null', expect: '无来源头 + 回环 Host 放行' },
   { name: '回环兜底放宽到带来源头的请求（跨站后门）', file: 'lib/api.js', from: '  if (!origin && !fetchSite && isLoopbackHost(hostHeader)) return null', to: '  if (isLoopbackHost(hostHeader)) return null', expect: 'Sec-Fetch-Site cross-site 不走回环兜底' },
-  { name: '面板连接失败又静默成空状态', file: 'src/client.jsx', from: '连接记忆库失败：{connError}。这不代表记忆为空', to: '加载中', expect: '面板连接失败显形' },
+  { name: '面板连接失败又静默成空状态', file: 'src/client.jsx', from: "<span>{tr('error.connFailed', { error: localizeServerError(connError, effectiveLanguage) })}</span>", to: '加载中', expect: '面板连接失败显形' },
   // 0.2.16 生命周期与数据完整性
   { name: '衰减锚点不推进（复利回来）', file: 'lib/store.js', from: "db.prepare('UPDATE memories SET strength = ?, last_decay_at = ?, updated_at = ? WHERE id = ?').run(r.write.strength, r.write.last_decay_at, r.write.updated_at, mem.id)", to: "db.prepare('UPDATE memories SET strength = ?, last_decay_at = ?, updated_at = ? WHERE id = ?').run(r.write.strength, mem.last_decay_at, r.write.updated_at, mem.id)", expect: '连续 sweep 100 轮幂等' },
   { name: '召回 quality 下限退回失败档', file: 'lib/store.js', from: 'const quality = Math.max(3, Math.min(4, 3 + (1 - Math.exp(-days / 7))))', to: 'const quality = Math.max(2, Math.min(4, 2 + 2 * (1 - Math.exp(-days / 7))))', expect: '到期主动召回成功强化不惩罚' },
@@ -116,11 +116,11 @@ const cases = [
   // 未修缺陷批次（A/B）
   { name: '星云投影分母下限被去掉', file: 'src/nebula.js', from: 'const denom = Math.max(60, CAM_F + z2 + 420)', to: 'const denom = (CAM_F + z2 + 420)', expect: '星云投影极端深度仍为正半径' },
   { name: '遗忘曲线退回 0-1 满刻度', file: 'src/curve.js', from: 'const maxS = Math.max(2, ...vals)', to: 'const maxS = 2', expect: '遗忘曲线按最大强度定标（强度 5 在画布内）' },
-  { name: '前端加载失败又被静默吞掉', file: 'src/client.jsx', from: "  const loadFail = useCallback((d) => {\n    if (!d?.ok) setPaneError(String(d?.error || '未知错误'))\n    return !!d?.ok\n  }, [])", to: '  const loadFail = useCallback((d) => !!d?.ok, [])', expect: '前端加载失败显形（loadFail + 错误条 + 重试）' },
+  { name: '前端加载失败又被静默吞掉', file: 'src/client.jsx', from: "  const loadFail = useCallback((d) => {\n    if (!d?.ok) setPaneError(String(d?.error || translate(activeUiLanguage, 'error.unknown')))\n    return !!d?.ok\n  }, [])", to: '  const loadFail = useCallback((d) => !!d?.ok, [])', expect: '前端加载失败显形（loadFail + 错误条 + 重试）' },
   { name: '切回概览不再刷新数据', file: 'src/client.jsx', from: "if (tab === 'overview') { loadOverview(); loadPatrol(); loadWorking() }", to: "if (tab === 'overview') { loadPatrol(); loadWorking() }", expect: '前端概览刷新与清空后刷新' },
   { name: '星云主 effect 依赖又加回 selectedId', file: 'src/graph3d.jsx', from: '  }, [data])', to: '  }, [data, selectedId])', expect: '星云图主 effect 不再依赖选中/开关' },
-  { name: '配置数字校验被去掉', file: 'src/client.jsx', from: "if (raw === '' || !Number.isFinite(n) || n < lo || n > hi) { setNumErr(msg); return }", to: 'if (false) { setNumErr(msg); return }', expect: '配置页数字输入保留字符串并校验范围' },
-  { name: '弹窗去掉 dialog 语义', file: 'src/client.jsx', from: 'role="dialog" aria-modal="true" aria-label="忆枢记忆库"', to: 'aria-label="忆枢记忆库"', expect: '星云节点列表键盘入口与弹窗无障碍' },
+  { name: '配置数字校验被去掉', file: 'src/client.jsx', from: "if (raw === '' || !Number.isFinite(n) || n < lo || n > hi) { setNumErr(tr(msgKey)); return }", to: "if (false) { setNumErr(tr(msgKey)); return }", expect: '配置页数字输入保留字符串并校验范围' },
+  { name: '弹窗去掉 dialog 语义', file: 'src/client.jsx', from: 'role="dialog" aria-modal="true" aria-label={tr(\'graph.fullAria\')}', to: 'aria-label={tr(\'graph.fullAria\')}', expect: '星云节点列表键盘入口与弹窗无障碍' },
   { name: 'working 去重又漏掉已完成项', file: 'lib/importer.js', from: 'SELECT text, kind, done_at FROM working', to: 'SELECT text, kind FROM working WHERE done_at IS NULL', expect: 'working skip 重复导入不产生重复行' },
   { name: '矛盾检测又只看正文', file: 'lib/patrol.js', from: 'const aNeg = NEG.test(`${a.r.title}\\n${a.r.body}`), bNeg = NEG.test(`${b.r.title}\\n${b.r.body}`)', to: 'const aNeg = NEG.test(a.r.body), bNeg = NEG.test(b.r.body)', expect: '矛盾检测把标题里的否定词算进去' },
   { name: 'db.js 又放回第二份状态机', file: 'lib/db.js', from: 'export function initialStatus', to: 'export const STATUS_TRANSITIONS = {}\nexport function initialStatus', expect: 'STATUS_TRANSITIONS 只保留 store 一份真源' },
@@ -139,29 +139,29 @@ const cases = [
   { name: '深色信息卡 chip 样式又泄漏到全局', file: 'src/client.jsx', from: '.ml-node-card .ml-chip {', to: '.ml-chip {', expect: '浅色状态 chip 不再被深色信息卡样式覆盖' },
   { name: '曲线图例又塞回 SVG 里造成重叠', file: 'src/client.jsx', from: '<div className="ml-curve-legend" aria-hidden="true">', to: '<div className="ml-curve-legend" aria-hidden="true"><span>纵轴：平均强度</span>', expect: '遗忘曲线图例移到图外且坐标标注不重叠' },
   { name: '配置页又退回单列无分区', file: 'src/client.jsx', from: '<div className="ml-pane ml-config">', to: '<div className="ml-pane">', expect: '配置页分区双列布局且无裸 Markdown 标记' },
-  { name: '工作记忆行又退回重复前缀', file: 'src/client.jsx', from: "<em className=\"ml-chip\">{w.kind === 'promise' ? '承诺' : '待办'}</em>", to: "{w.kind === 'promise' ? '答应过' : '待办'}：", expect: '工作记忆行用类别 chip 而不是重复前缀' },
+  { name: '工作记忆行又退回重复前缀', file: 'src/client.jsx', from: "<em className=\"ml-chip\">{w.kind === 'promise' ? tr('working.promise') : tr('working.todo')}</em>", to: "<em>{w.kind === 'promise' ? '答应过' : '待办'}：</em>", expect: '工作记忆行用类别 chip 而不是重复前缀' },
   { name: '回收站卡片又整卡降透明度', file: 'src/client.jsx', from: '.ml-card[data-status=deleted] { border-left: 3px solid var(--ml-text-2); }', to: '.ml-card[data-status=deleted] { opacity: .4; }', expect: '沉睡/驳回/回收站卡片只淡化标题不淡化操作' },
   { name: '全局 border-box 被去掉', file: 'src/client.jsx', from: '.ml-root, .ml-root *, .ml-root *::before, .ml-root *::after { box-sizing: border-box; }', to: '.ml-root { box-sizing: content-box; }', expect: '面板全局 border-box 防止宽元素撑出横向滚动条' },
-  { name: '概览统计卡不再可点击跳转', file: 'src/client.jsx', from: '<button type="button" className="ml-stat ml-stat-btn" title="去审核中心" onClick={() => setTab(\'review\')}>', to: '<button type="button" className="ml-stat" title="去审核中心" onClick={() => setTab(\'review\')}>', expect: '概览统计卡可点击跳转到对应列表/审核' },
+  { name: '概览统计卡不再可点击跳转', file: 'src/client.jsx', from: '<button type="button" className="ml-stat ml-stat-btn" title={tr(\'stats.pendingTitle\')} onClick={() => setTab(\'review\')}>', to: '<button type="button" className="ml-stat" title={tr(\'stats.pendingTitle\')} onClick={() => setTab(\'review\')}>', expect: '概览统计卡可点击跳转到对应列表/审核' },
   // 审核页筛选/排序
   { name: '列表默认排序被反转', file: 'lib/store.js', from: "  updated_desc: 'datetime(updated_at) DESC, id DESC',", to: "  updated_desc: 'datetime(updated_at) ASC, id ASC',", expect: '列表默认按最近更新排序' },
   { name: '列表排序参数被忽略', file: 'lib/store.js', from: 'const orderSql = LIST_SORT_SQL[sort] || LIST_SORT_SQL.updated_desc', to: 'const orderSql = LIST_SORT_SQL.updated_desc', expect: '审核列表按创建/更新时间排序' },
   { name: '提交时间范围筛选被忽略', file: 'lib/store.js', from: 'if (Number.isFinite(sinceMs)) {', to: 'if (false) {', expect: '审核列表按提交时间范围筛选（since）' },
   { name: '列表接口不传排序参数', file: 'lib/api.js', from: "sort: q.get('sort') || 'updated_desc',", to: "sort: 'updated_desc',", expect: '列表接口透传排序与时间范围参数' },
   { name: '列表接口不传时间范围', file: 'lib/api.js', from: "since: q.get('since') || '', limit:", to: "since: '', limit:", expect: '列表接口透传排序与时间范围参数' },
-  { name: '审核页去掉排序控件', file: 'src/client.jsx', from: '<select aria-label="排序方式" value={reviewFilter.sort} onChange={(e) => {', to: '<select aria-label="排序" value={reviewFilter.sort} onChange={(e) => {', expect: '审核页筛选支持排序/时间范围/全部来源/分组切换' },
+  { name: '审核页去掉排序控件', file: 'src/client.jsx', from: "<select aria-label={tr('filter.sortAria')} value={reviewFilter.sort} onChange={(e) => {", to: "<select aria-label=\"排序\" value={reviewFilter.sort} onChange={(e) => {", expect: '审核页筛选支持排序/时间范围/全部来源/分组切换' },
   { name: '清除筛选不再重置排序', file: 'src/client.jsx', from: "setReviewFilter({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })", to: "setReviewFilter({ layer: '', kind: '', q: '', source: '' })", expect: '审核页搜索防抖且清除筛选重置全部条件' },
   { name: '审核搜索防抖被去掉', file: 'src/client.jsx', from: 'const q = qDraft.trim()\n      setReviewFilter((f) => (f.q === q ? f : { ...f, q }))', to: 'setReviewFilter((f) => ({ ...f, q: qDraft }))', expect: '审核页搜索防抖且清除筛选重置全部条件' },
   // 0.2.19 追加：搜索转义 / 列表筛选 / 备份健壮性 / 无障碍
   { name: '搜索通配符又未转义', file: 'lib/store.js', from: `    where.push("(title LIKE ? ESCAPE '\\\\' OR body LIKE ? ESCAPE '\\\\')")`, to: `    where.push('(title LIKE ? OR body LIKE ?)')`, expect: '搜索把 % _ \\ 当字面字符匹配' },
-  { name: '记忆列表排序控件被去掉', file: 'src/client.jsx', from: '<select aria-label="排序方式" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>', to: '<select aria-label="排序" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>', expect: '记忆列表筛选支持排序/防抖/清除' },
+  { name: '记忆列表排序控件被去掉', file: 'src/client.jsx', from: "<select aria-label={tr('filter.sortAria')} value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>", to: '<select aria-label="排序" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value })}>', expect: '记忆列表筛选支持排序/防抖/清除' },
   { name: '记忆列表搜索防抖被去掉', file: 'src/client.jsx', from: '      const q = listQDraft.trim()\n      setFilter((f) => (f.q === q ? f : { ...f, q }))', to: '      setFilter((f) => ({ ...f, q: listQDraft }))', expect: '记忆列表筛选支持排序/防抖/清除' },
   { name: '非法 since 直接抛错', file: 'lib/backup.js', from: "    try { sinceStamp = dbStamp(since) } catch { sinceStamp = '' }", to: '    try { sinceStamp = dbStamp(since) } catch (e) { throw e }', expect: '非法 since 不崩溃且回退全量' },
   { name: '旧备份确认又回退水位', file: 'lib/api.js', from: '        if (Number.isFinite(curMs) && Number.isFinite(wmMs) && wmMs <= curMs) {', to: '        if (false) {', expect: '旧备份确认不回退已前进的水位' },
   { name: '备份下载不再挂载锚点', file: 'src/client.jsx', from: '    document.body.appendChild(a)\n    a.click()\n    a.remove()', to: '    a.click()', expect: '备份下载锚点挂到 DOM 并回收' },
   { name: 'toast 去掉无障碍状态语义', file: 'src/client.jsx', from: '<div className="ml-toast" role="status" aria-live="polite">{toast}</div>', to: '<div className="ml-toast">{toast}</div>', expect: '提示与错误横幅具备无障碍状态语义' },
   { name: '关于页接口被拿掉', file: 'lib/api.js', from: "      if (route === '/plugin-info') {", to: "      if (route === '/plugin-info-off') {", expect: '关于页接口返回版本与插件信息' },
-  { name: '关于页不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', '回收站', recycleCount], ['about', '关于'],\n", to: "    ['recycle', '回收站', recycleCount],\n", expect: '关于页是独立选项卡并展示版本/隐私/数据位置' },
+  { name: '关于页不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', tr('tab.recycle'), recycleCount], ['about', tr('tab.about')],\n", to: "    ['recycle', tr('tab.recycle'), recycleCount],\n", expect: '关于页是独立选项卡并展示版本/隐私/数据位置' },
   // 备份 / 导出优化
   { name: '自动备份设置表单被去掉', file: 'src/client.jsx', from: '    backupAuto: s.backupAuto === true,', to: '    backupAuto: false,', expect: '自动备份配置在面板可编辑' },
   { name: '导出文件名不按实际模式', file: 'src/client.jsx', from: "    const actualMode = r.stats?.mode === 'incremental' ? 'delta' : 'full'", to: '    const actualMode = mode', expect: '备份导出按实际模式命名并带时间戳' },
@@ -201,28 +201,40 @@ const cases = [
   { name: '审核分类分组无法折叠', file: 'src/client.jsx', from: '{!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}', to: '{items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}', expect: '审核分类分组可折叠并显示各组待审数量' },
   // G2-2 配置页交互优化
   { name: '切换标签绕过配置未保存确认', file: 'src/client.jsx', from: 'onClick={() => switchTab(id)}', to: 'onClick={() => setTab(id)}', expect: '配置页 Dirty State、重置入口与离开确认' },
-  { name: '清空记忆库只确认一次', file: 'src/client.jsx', from: "            if (!window.confirm('再次确认：确定立即清空整个记忆库？此操作无法撤销。')) return", to: '            if (false) return', expect: '危险操作区独立且清空记忆库需二次确认' },
+  { name: '清空记忆库只确认一次', file: 'src/client.jsx', from: "            if (!window.confirm(tr('config.wipeConfirm2'))) return", to: '            if (false) return', expect: '危险操作区独立且清空记忆库需二次确认' },
   { name: '配置分区折叠不隐藏内容', file: 'src/client.jsx', from: 'hidden={!!collapsedSections.capture}', to: 'hidden={false}', expect: '五个配置分区可独立折叠' },
   // G2-3 Quiet Intelligence 视觉规范
   { name: '圆角令牌退回不一致的硬编码', file: 'src/client.jsx', from: '  --ml-radius-lg: 10px;', to: '  --ml-radius-lg: 22px;', expect: 'Quiet 视觉令牌统一圆角/间距/语义色并去除装饰性玻璃' },
   { name: '暗色主题回退被去掉', file: 'src/client.jsx', from: '@media (prefers-color-scheme: dark) {', to: '@media (prefers-color-scheme: light) {', expect: '亮暗主题语义色回退与按钮/焦点状态统一' },
   { name: '顶部导航数量徽标被去掉', file: 'src/client.jsx', from: '{label}{count ? <span className="ml-tab-count">{count}</span> : null}', to: '{label}', expect: '顶部导航使用独立数量徽标与 ARIA 选中态' },
   // G2-4 概览页工作台
-  { name: '到期指标退回可点击样式', file: 'src/client.jsx', from: '<div className="ml-stat ml-stat-static" title="到期需复习的长期记忆数量">', to: '<div className="ml-stat" title="到期需复习的长期记忆数量">', expect: '概览统计卡信息层级与可操作入口' },
+  { name: '到期指标退回可点击样式', file: 'src/client.jsx', from: '<div className="ml-stat ml-stat-static" title={tr(\'stats.dueTitle\')}>', to: '<div className="ml-stat" title={tr(\'stats.dueTitle\')}>', expect: '概览统计卡信息层级与可操作入口' },
   { name: '强度分布退回旧条形列表', file: 'src/client.jsx', from: 'className="ml-strength-bar" role="img"', to: 'className="ml-bars" role="img"', expect: '概览强度分布以构成条与三段汇总呈现' },
   { name: '概览宽屏网格不再双栏回落', file: 'src/client.jsx', from: '@media (max-width: 900px) {\n  .ml-overview-grid { grid-template-columns: 1fr; }', to: '@media (max-width: 90px) {\n  .ml-overview-grid { grid-template-columns: 1fr; }', expect: '概览双栏网格、曲线空态与夜巡/待办层级' },
   // G2-5 记忆页体验
   { name: '展开卡片不再占满整行', file: 'src/client.jsx', from: '.ml-list-grid .ml-card[data-open="1"] { grid-column: 1 / -1;', to: '.ml-list-grid .ml-card[data-open="1"] { grid-column: auto;', expect: '记忆页卡片使用双栏网格且展开占整行' },
   { name: '共用卡片默认被改成详细布局', file: 'src/client.jsx', from: 'quickReview = false, detailed = false }) {', to: 'quickReview = false, detailed = true }) {', expect: '记忆页详细元信息与共用卡片默认紧凑布局' },
-  { name: '分页又退回已截断提示', file: 'src/client.jsx', from: '已显示 {items.length} / 共 {itemsTotal} 条', to: '显示 {items.length} / 共 {itemsTotal} 条（已截断）', expect: '记忆页工具条整合与加载/空态/分页体验' },
+  { name: '分页又退回已截断提示', file: 'src/client.jsx', from: "tr('list.shown'", to: "tr('list.shownLegacy'", expect: '记忆页工具条整合与加载/空态/分页体验' },
   // G2-6 人格页与云图页体验
   { name: '人格时间线选中反馈消失', file: 'src/client.jsx', from: 'const selected = persona.viewing?.id === s.id', to: 'const selected = false', expect: '人格页双栏层级与时间线选中/变化反馈' },
   { name: '人格页读取不再显示加载态', file: 'src/client.jsx', from: 'setPersonaLoading(true)', to: 'setPersonaLoading(false)', expect: '人格页加载/空态与证据/排除交互保留' },
   { name: '云图加载态被跳过', file: 'src/client.jsx', from: '{graphLoading && !graphData ? (', to: '{false && graphLoading && !graphData ? (', expect: '云图深空状态/外围图例与节点信息交互' },
   // G2-7 全站一致性收尾
   { name: '页头标题字号规范被改坏', file: 'src/client.jsx', from: '.ml-page-title b { font-size: 15px; font-weight: 600; color: var(--ml-text); }', to: '.ml-page-title b { font-size: 11px; font-weight: 400; color: var(--ml-text); }', expect: '全站统一页头标题与主按钮状态' },
-  { name: '空态分页退回已截断提示', file: 'src/client.jsx', from: '已显示 {reviewItems.length} / 共 {reviewTotal} 条待审', to: '显示 {reviewItems.length} / 共 {reviewTotal} 条待审（已截断）', expect: '空态与分页跨页统一' },
+  { name: '空态分页退回已截断提示', file: 'src/client.jsx', from: "tr('review.shown'", to: "tr('review.shownLegacy'", expect: '空态与分页跨页统一' },
   { name: '版本标签对比度退回旧色', file: 'src/client.jsx', from: 'color: color-mix(in srgb, var(--ml-accent) 60%, var(--ml-text));\n  background: var(--ml-accent-soft);', to: 'color: var(--ml-accent-text);\n  background: var(--ml-accent-soft-strong);', expect: '亮暗对比与弹窗外框盒模型一致' },
+  // G3-1 国际化基础设施
+  { name: '语言字典英文翻译条目被改', file: 'src/i18n.js', from: "'language.label': 'Interface language',", to: "'language.label': 'Language',", expect: '国际化字典完整、翻译入口与宿主语言提取' },
+  { name: '语言识别优先级被宿主覆盖', file: 'src/i18n.js', from: "if (pref !== 'auto') return pref", to: "if (pref !== 'auto') return normalizeLanguageTag(hostLanguage) || DEFAULT_LANGUAGE", expect: '语言识别优先级：手动选择 > DSH 宿主语言 > 简体中文回退' },
+  { name: '未知宿主语言不再回退中文', file: 'src/i18n.js', from: 'return normalizeLanguageTag(hostLanguage) || DEFAULT_LANGUAGE', to: "return normalizeLanguageTag(hostLanguage) || 'en'", expect: '语言识别优先级：手动选择 > DSH 宿主语言 > 简体中文回退' },
+  { name: '界面语言配置默认值被改', file: 'index.js', from: "uiLang: z.union([z.const('auto'), z.const('zh-CN'), z.const('en')]).default('auto'),", to: "uiLang: z.union([z.const('auto'), z.const('zh-CN'), z.const('en')]).default('en'),", expect: '界面语言进入插件设置 schema 并经 /config 持久化' },
+  { name: '语言选择不再写入宿主设置', file: 'src/client.jsx', from: 'body: { patch: { uiLang: next } }', to: 'body: { patch: {} }', expect: '设置页语言选择器接入轻量字典、宿主 locale 与即时持久化' },
+  // G3-2 全站文案迁移
+  { name: '界面文案退回硬编码中文', file: 'src/client.jsx', from: "<b>{tr('overview.title')}</b>", to: '<b>概览</b>', expect: '全站文案接入统一字典且无硬编码中文界面文案' },
+  { name: '时间戳格式化不再按语言', file: 'src/client.jsx', from: 'const fmtStamp = (v, lang = DEFAULT_LANGUAGE) => {', to: 'const fmtStamp = (v) => {', expect: '日期与数字按当前语言格式化' },
+  { name: '后端错误提示不再本地化', file: 'src/i18n.js', from: "  '记忆不存在': 'Memory not found',", to: "  '记忆不存在': '记忆不存在',", expect: '动态错误与后端提示本地化' },
+  // G3-3 窄屏与英文长文案布局适配
+  { name: '窄屏配置网格退回固定最小宽度', file: 'src/client.jsx', from: '.ml-config .ml-cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));', to: '.ml-config .ml-cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));', expect: '窄屏与英文长文案布局适配' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

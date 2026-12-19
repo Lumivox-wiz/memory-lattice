@@ -17,6 +17,8 @@
 > and rarely-used ones **fall asleep** (revivable) rather than silently eating your context budget.
 > Long-term writes stop in an **approval center** — the agent cannot approve on its own.
 > Local-first, **no external services** — the only runtime dependency is DSH's own host-provided `@deepseek-ai/schemastery`; everything else is `node:sqlite` + self-built BM25 / vector index. MIT.
+>
+> **UI language**: Simplified Chinese & English; follows the DSH host language by default, or switch manually in Settings. See **English Usage / Language** below for quick start and language details.
 
 ![概览](./docs/screenshots/overview.png)
 
@@ -31,7 +33,8 @@
 - **可带走**：加密导出（AES-256-GCM）、增量备份、导入预览、按类型保留策略、整库清除。
 - **删错了能找回**：删除一律先确认、再进回收站；回收站里能恢复到删除前的状态（软删除，不是终态）。
 - **自动脱敏**：写入、导入、编辑、召回与自动注入都会识别 `rpc-secret` / `token` / `password` / `api_key` 等敏感键值（含带引号空格、短值、中文「密码是 / 密钥为」等写法）与常见密钥前缀（`sk-`、`ghp_`、`AKIA`、Bearer/Basic、JWT 等），落库与输出前统一替换为 `[已脱敏]`；旧库首次打开时会一次性迁移脱敏记忆、工作记忆、人格快照、审核日志、捕获游标与旧夜巡报告，API / 导出备份 / 夜巡输出仍会再兜底打码。
-- **运行时只依赖 DSH 自家包**：唯一的依赖是 `@deepseek-ai/schemastery`（由宿主提供）；检索为 `node:sqlite` + 自研 BM25 / 向量索引，内置 UI 跟随 DSH 主题。
+- **双语界面**：简体中文 / English，默认跟随 DSH 宿主语言，可在配置页手动切换并跨重启保留；记忆正文不会自动翻译（详见[界面语言](#界面语言)）。
+- **运行时只依赖 DSH 自家包**：唯一的依赖是 `@deepseek-ai/schemastery`（由宿主提供）；检索为 `node:sqlite` + 自研 BM25 / 向量索引，内置 UI 跟随 DSH 主题与宿主语言。
 
 ## 安装
 
@@ -49,7 +52,7 @@ dsh plugin --profile desktop add memory-lattice
 装指定版本、或不想经 npm，直接用 Release 里的预构建包（不用执行构建脚本）：
 
 ```sh
-dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/releases/download/v0.2.20/memory-lattice-0.2.20.tgz
+dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/releases/download/v0.2.21/memory-lattice-0.2.21.tgz
 ```
 
 从源码装也可以（包管理器会询问是否执行构建脚本，选允许）：
@@ -79,6 +82,28 @@ pwsh -File deploy.ps1          # 拷贝进 profile + 注册 bundle（DSH_HOME �
 `npm ci` 只在你要跑测试或改代码时才需要。
 
 然后**完全退出 DSH Desktop（含托盘）再启动**——客户端 bundle 按 URL 缓存在内存里，热重载换不掉。启动后：设置 → 「忆枢记忆」、侧栏底部 🧠 入口。
+
+## 界面语言
+
+忆枢内置**简体中文**与 **English** 两套完整界面，默认跟随 DSH 宿主语言。
+
+- **自动跟随**：默认偏好为「自动跟随 DSH」。宿主语言为中文时显示简体中文，为英文时显示 English，无法识别的语言回退简体中文；宿主语言变化时，已打开的面板会实时跟随。
+- **手动切换**：打开侧栏底部 🧠 面板 → **配置** → 顶部「通用偏好 → 界面语言」，选择「自动跟随 DSH / 简体中文 / English」。切换**立即生效并自动保存**，不需要点「保存配置」，不会刷新面板，也不会丢失当前标签页、折叠状态与未保存的配置修改。
+- **重启后保持**：手动选择保存在插件设置中，完全退出并重启 DSH 后仍会保留；切回「自动跟随 DSH」即可恢复跟随宿主语言。
+- **翻译范围**：界面标题、导航、按钮、表单、提示、Toast、错误提示以及日期/数字格式均已本地化；**你保存的记忆正文、标题与标签不会被自动翻译**。部分后端生成内容（如夜巡报告正文、人格本地兜底内容、Agent 工具说明与回执）仍可能为中文。
+
+## English Usage / Language
+
+A concise English quick start; the detailed documentation above is in Chinese.
+
+- **Requirements**: DSH `>=0.1.5-alpha.2 <0.4.0-0`; the plugin itself needs Node `>=22.13` (DSH 0.3 has its own newer Node requirement, see Compatibility in the install section above).
+- **Install**: run `dsh plugin --profile desktop add memory-lattice`, or install the release tarball linked in the install section above; then fully quit and restart DSH Desktop (including the tray icon).
+- **Open**: Settings → Memory Lattice, or the Memory Lattice button in the sidebar footer.
+- **Interface language**: the UI ships in Simplified Chinese and English. Open the panel → **Settings** → **General preferences → Interface language**:
+  - **Follow DSH host language** (default) follows the DSH host language live and falls back to Simplified Chinese for unrecognized languages.
+  - **简体中文 / English** are manual overrides. Changes apply immediately and are saved automatically without reloading the panel or discarding unsaved settings, the current tab, or edited form values.
+  - A manual choice is kept after a full DSH restart; switch back to follow-the-host to return to automatic behavior.
+- **What is translated**: all panel chrome, buttons, dialogs, toasts, empty/loading states, known server error messages, and date/number formatting. Your memory titles, bodies, and tags are never auto-translated; some backend-generated content (patrol report bodies, local persona fallback text, agent tool descriptions/results) may remain in Chinese.
 
 ## 截图
 
@@ -253,8 +278,8 @@ BM25 是字面匹配，「换个说法就召回不到」是结构性死角。两
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 480 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（174 条）
+npm test               # 488 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（183 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 
@@ -290,6 +315,7 @@ lib/importer.js         导入规范化、四模式、按 id upsert、删除对�
 lib/api.js              本机 JSON API（会话令牌、同源闸门、限流、体上限）
 src/client.jsx          UI：概览 / 记忆 / 审核 / 人格 / 云图 / 配置
 src/graph3d.jsx         记忆星云（canvas 3D 透视、分簇、聚焦）
+src/i18n.js             简体中文 / English 界面字典、日期数字格式化与错误提示本地化
 tools/                  构建、冒烟、负向控制、预览截图、导入导出 CLI
 docs/screenshots/       README 用的截图
 ```
