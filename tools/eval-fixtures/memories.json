@@ -1,0 +1,486 @@
+{
+  "timestampBase": "2026-01-01T00:00:00.000Z",
+  "duePast": "2000-01-01T00:00:00.000Z",
+  "dueFuture": "2999-01-01T00:00:00.000Z",
+  "memories": [
+    {
+      "key": "db.sqlite",
+      "kind": "knowledge",
+      "title": "忆枢数据库选型",
+      "body": "忆枢本地存储使用 Node 内置的 SQLite，数据库文件名为 memory-lattice.db，零外部依赖。",
+      "tags": ["存储"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "db.wal",
+      "kind": "knowledge",
+      "title": "日志模式 WAL",
+      "body": "数据库打开时启用 WAL 日志模式，提升并发读写稳定性。",
+      "tags": ["存储"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "recall.bm25",
+      "kind": "knowledge",
+      "title": "召回打分算法",
+      "body": "检索采用 IDF 加权 BM25，查询侧用 CJK 二元组分词并过滤口语停用词。",
+      "tags": ["检索"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "recall.vector",
+      "kind": "knowledge",
+      "title": "本地向量语义召回",
+      "body": "向量召回使用分布论共现加随机投影，维度 128，全程本地计算零出站。",
+      "tags": ["检索"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "memory.ebbinghaus",
+      "kind": "knowledge",
+      "title": "艾宾浩斯遗忘曲线",
+      "body": "记忆强度随复习衰减，长期不复习会沉睡，唤醒后恢复。",
+      "tags": ["记忆"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "memory.sm2",
+      "kind": "knowledge",
+      "title": "SM-2 复习间隔",
+      "body": "每次复习根据质量评分调整 ease 因子和间隔，间隔上限一年。",
+      "tags": ["记忆"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "memory.stm",
+      "kind": "knowledge",
+      "title": "短期记忆晋升",
+      "body": "短期层 STM 生效后被命中会晋升为长期记忆。",
+      "tags": ["记忆"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "review.audit",
+      "kind": "knowledge",
+      "title": "新记忆审核流程",
+      "body": "长期记忆写入后进入待审队列，状态为 pending，人工批准后才可召回。",
+      "tags": ["审核"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "backup.encrypt",
+      "kind": "knowledge",
+      "title": "加密备份口令",
+      "body": "备份加密口令只从环境变量读取，不写入配置。",
+      "tags": ["备份"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "backup.incremental",
+      "kind": "knowledge",
+      "title": "增量备份水位",
+      "body": "增量备份依据 updated_at 水位线只导出变化的记忆。",
+      "tags": ["备份"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "ui.nebula",
+      "kind": "knowledge",
+      "title": "记忆星云可视化",
+      "body": "星云图使用 canvas 力导向布局，节点半径映射记忆强度。",
+      "tags": ["界面"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "ui.locale",
+      "kind": "knowledge",
+      "title": "界面多语言",
+      "body": "面板支持中文与英文切换，文案集中在 i18n 字典。",
+      "tags": ["界面"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "plugin.package",
+      "kind": "knowledge",
+      "title": "打包契约",
+      "body": "声明 dsh.client 时必须导出 client 入口，产物用 ModuleLoader 包装。",
+      "tags": ["打包"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "plugin.permission",
+      "kind": "knowledge",
+      "title": "权限声明",
+      "body": "插件默认不联网，只有显式开启蒸馏且配置 Provider 后才发送文本。",
+      "tags": ["权限"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "capture.turn",
+      "kind": "knowledge",
+      "title": "自动捕获范围",
+      "body": "对话轮次结束事件触发捕获，自动抽取事实写入审核队列。",
+      "tags": ["捕获"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "capture.dedup",
+      "kind": "knowledge",
+      "title": "内容指纹去重",
+      "body": "自动捕获使用 SHA-256 内容指纹做跨轮精确去重。",
+      "tags": ["捕获"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "privacy.redact",
+      "kind": "knowledge",
+      "title": "敏感信息脱敏",
+      "body": "写入前后会对密钥令牌密码等敏感信息打码为已脱敏。",
+      "tags": ["安全"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "deploy.node",
+      "kind": "knowledge",
+      "title": "运行环境要求",
+      "body": "插件要求 Node 版本不低于 22.13，宿主版本在兼容区间内。",
+      "tags": ["部署"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "testing.smoke",
+      "kind": "knowledge",
+      "title": "冒烟测试规范",
+      "body": "测试脚本零外部框架，直接使用 node 运行，失败返回非零退出码。",
+      "tags": ["测试"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "tool.recall",
+      "kind": "knowledge",
+      "title": "memory_recall 工具",
+      "body": "主动召回工具接受查询字符串，返回命中的记忆摘要。",
+      "tags": ["工具"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "tool.write",
+      "kind": "knowledge",
+      "title": "memory_write 工具",
+      "body": "手动写入工具接受标题正文类型和层级参数。",
+      "tags": ["工具"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "persona.fallback",
+      "kind": "knowledge",
+      "title": "人格画像本地回退",
+      "body": "没有配置大模型时人格合成使用本地规则回退。",
+      "tags": ["人格"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "syn.latency",
+      "kind": "knowledge",
+      "title": "接口延迟排查",
+      "body": "请求延迟升高多来自连接池耗尽或慢查询。",
+      "tags": ["排障"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "syn.backup.d1",
+      "kind": "knowledge",
+      "title": "秘钥保管说明",
+      "body": "环境变量、配置项和秘钥、加密口令都要分开保管，只从运行环境读取。",
+      "tags": ["干扰"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "syn.stm.d1",
+      "kind": "knowledge",
+      "title": "草稿条目转正",
+      "body": "草稿条目被命中后转正，草稿条目从短期层晋升为长期记忆。",
+      "tags": ["干扰"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "syn.ebbinghaus.d1",
+      "kind": "knowledge",
+      "title": "久置资料淡忘",
+      "body": "资料很久不用会淡忘，资料淡忘让记忆强度衰减，长期不复习会沉睡，资料淡忘后需要唤醒复习。",
+      "tags": ["干扰"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "syn.persona.d1",
+      "kind": "knowledge",
+      "title": "离线性格概述",
+      "body": "未接入大模型时，系统按离线方式生成性格概述，人格合成由本地规则回退，本地规则离线生成概述。",
+      "tags": ["干扰"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "syn.latency.d1",
+      "kind": "knowledge",
+      "title": "响应变慢指标",
+      "body": "接口响应变慢时查看延迟指标，请求延迟升高要检查连接池和慢查询。",
+      "tags": ["干扰"],
+      "strength": 2,
+      "due": "future"
+    },
+    {
+      "key": "time.snapshot.strong",
+      "kind": "fact",
+      "title": "快照清理保留策略",
+      "body": "备份快照保留最近三十份，超期自动清理旧文件。",
+      "tags": ["时间衰减"],
+      "strength": 3,
+      "due": "past"
+    },
+    {
+      "key": "time.snapshot.weak",
+      "kind": "fact",
+      "title": "快照清理保留策略",
+      "body": "备份快照保留最近三十份，超期自动清理旧文件。",
+      "tags": ["时间衰减"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "time.index.strong",
+      "kind": "fact",
+      "title": "向量索引重建条件",
+      "body": "语料条数变化或最大更新时间改变时重建语义索引，缓存三秒复查。",
+      "tags": ["时间衰减"],
+      "strength": 3,
+      "due": "past"
+    },
+    {
+      "key": "time.index.weak",
+      "kind": "fact",
+      "title": "向量索引重建条件",
+      "body": "语料条数变化或最大更新时间改变时重建语义索引，缓存三秒复查。",
+      "tags": ["时间衰减"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "time.log.strong",
+      "kind": "fact",
+      "title": "日志轮转上限",
+      "body": "运行日志按天切割，保留十四天并自动压缩归档。",
+      "tags": ["时间衰减"],
+      "strength": 3,
+      "due": "past"
+    },
+    {
+      "key": "time.log.weak",
+      "kind": "fact",
+      "title": "日志轮转上限",
+      "body": "运行日志按天切割，保留十四天并自动压缩归档。",
+      "tags": ["时间衰减"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "time.cache.strong",
+      "kind": "fact",
+      "title": "缓存过期时间",
+      "body": "本地缓存条目三秒内视为新鲜，过期后异步刷新。",
+      "tags": ["时间衰减"],
+      "strength": 3,
+      "due": "past"
+    },
+    {
+      "key": "time.cache.weak",
+      "kind": "fact",
+      "title": "缓存过期时间",
+      "body": "本地缓存条目三秒内视为新鲜，过期后异步刷新。",
+      "tags": ["时间衰减"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "time.auth.strong",
+      "kind": "fact",
+      "title": "会话令牌校验",
+      "body": "本地接口除会话路由外都必须携带进程令牌校验。",
+      "tags": ["时间衰减"],
+      "strength": 3,
+      "due": "past"
+    },
+    {
+      "key": "time.auth.weak",
+      "kind": "fact",
+      "title": "会话令牌校验",
+      "body": "本地接口除会话路由外都必须携带进程令牌校验。",
+      "tags": ["时间衰减"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "dup.timer",
+      "kind": "knowledge",
+      "title": "定时器清理方案",
+      "body": "定时器每 30 秒扫描一次过期工作记忆并删除。",
+      "tags": ["重复"],
+      "strength": 2.5,
+      "due": "future"
+    },
+    {
+      "key": "dup.timer.copy",
+      "kind": "knowledge",
+      "title": "定时器清理方案",
+      "body": "定时器每 30 秒扫描一次过期工作记忆并删除。",
+      "tags": ["重复"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "dup.ipc",
+      "kind": "knowledge",
+      "title": "面板接口鉴权",
+      "body": "面板接口除会话路由外都需要令牌校验，未授权返回 401。",
+      "tags": ["重复"],
+      "strength": 2.5,
+      "due": "future"
+    },
+    {
+      "key": "dup.ipc.copy",
+      "kind": "knowledge",
+      "title": "面板接口鉴权",
+      "body": "面板接口除会话路由外都需要令牌校验，未授权返回 401。",
+      "tags": ["重复"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "dup.distill",
+      "kind": "knowledge",
+      "title": "蒸馏文本上限",
+      "body": "蒸馏每轮发送文本上限一万二千字符，默认关闭。",
+      "tags": ["重复"],
+      "strength": 2.5,
+      "due": "future"
+    },
+    {
+      "key": "dup.distill.copy",
+      "kind": "knowledge",
+      "title": "蒸馏文本上限",
+      "body": "蒸馏每轮发送文本上限一万二千字符，默认关闭。",
+      "tags": ["重复"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "dup.migrate",
+      "kind": "knowledge",
+      "title": "旧库脱敏迁移",
+      "body": "旧数据库首次打开执行一次脱敏迁移，迁移标记写入配置表。",
+      "tags": ["重复"],
+      "strength": 2.5,
+      "due": "future"
+    },
+    {
+      "key": "dup.migrate.copy",
+      "kind": "knowledge",
+      "title": "旧库脱敏迁移",
+      "body": "旧数据库首次打开执行一次脱敏迁移，迁移标记写入配置表。",
+      "tags": ["重复"],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "dup.cursor",
+      "kind": "knowledge",
+      "title": "自动捕获游标",
+      "body": "自动捕获游标持久化在配置表中，重启后从上次位置继续。",
+      "tags": ["重复"],
+      "strength": 2.5,
+      "due": "future"
+    },
+    {
+      "key": "dup.cursor.copy",
+      "kind": "knowledge",
+      "title": "自动捕获游标",
+      "body": "自动捕获游标持久化在配置表中，重启后从上次位置继续。",
+      "tags": ["重复"],
+      "strength": 1,
+      "due": "future"
+    }
+  ],
+  "coldStartMemories": [
+    {
+      "key": "cold.onboarding",
+      "kind": "knowledge",
+      "title": "首次启动默认项",
+      "body": "首次安装无需注册账号，蒸馏与人格合成默认关闭，检索走本地规则回退。",
+      "tags": [],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "cold.export",
+      "kind": "knowledge",
+      "title": "导出记忆格式",
+      "body": "导出功能生成 JSON 文件，便于跨设备迁移和离线归档。",
+      "tags": [],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "cold.patrol",
+      "kind": "knowledge",
+      "title": "夜巡报告",
+      "body": "夜巡任务每天生成一份 Markdown 报告，汇总沉睡与待审数量。",
+      "tags": [],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "cold.trash",
+      "kind": "knowledge",
+      "title": "回收站彻底删除",
+      "body": "回收站中的记忆可以彻底删除，删除后不可恢复。",
+      "tags": [],
+      "strength": 1,
+      "due": "future"
+    },
+    {
+      "key": "cold.limit",
+      "kind": "knowledge",
+      "title": "工作记忆上限",
+      "body": "工作记忆最多保留三条，三天未提起自动过期。",
+      "tags": [],
+      "strength": 1,
+      "due": "future"
+    }
+  ]
+}

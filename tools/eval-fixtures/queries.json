@@ -1,0 +1,159 @@
+{
+  "queries": [
+    {
+      "id": "q_lit_01",
+      "category": "literal",
+      "query": "SQLite 数据库文件",
+      "expect": ["db.sqlite"]
+    },
+    {
+      "id": "q_lit_02",
+      "category": "literal",
+      "query": "BM25 二元组分词 停用词",
+      "expect": ["recall.bm25"]
+    },
+    {
+      "id": "q_lit_03",
+      "category": "literal",
+      "query": "SM-2 ease 间隔上限",
+      "expect": ["memory.sm2"]
+    },
+    {
+      "id": "q_lit_04",
+      "category": "literal",
+      "query": "canvas 力导向布局 节点半径",
+      "expect": ["ui.nebula"]
+    },
+    {
+      "id": "q_lit_05",
+      "category": "literal",
+      "query": "备份加密口令 环境变量",
+      "expect": ["backup.encrypt"]
+    },
+    {
+      "id": "q_syn_01",
+      "category": "synonym",
+      "query": "秘钥放在哪里",
+      "expect": ["backup.encrypt"],
+      "distractors": ["syn.backup.d1"]
+    },
+    {
+      "id": "q_syn_02",
+      "category": "synonym",
+      "query": "草稿条目如何转正",
+      "expect": ["memory.stm"],
+      "distractors": ["syn.stm.d1"]
+    },
+    {
+      "id": "q_syn_03",
+      "category": "synonym",
+      "query": "很久不用的资料为什么会淡忘",
+      "expect": ["memory.ebbinghaus"],
+      "distractors": ["syn.ebbinghaus.d1"]
+    },
+    {
+      "id": "q_syn_04",
+      "category": "synonym",
+      "query": "离线方式如何生成性格概述",
+      "expect": ["persona.fallback"],
+      "distractors": ["syn.persona.d1"]
+    },
+    {
+      "id": "q_syn_05",
+      "category": "synonym",
+      "query": "响应变慢该看哪些指标",
+      "expect": ["syn.latency"],
+      "distractors": ["syn.latency.d1"]
+    },
+    {
+      "id": "q_cold_01",
+      "category": "coldStart",
+      "query": "首次安装需要注册账号吗",
+      "expect": ["cold.onboarding"]
+    },
+    {
+      "id": "q_cold_02",
+      "category": "coldStart",
+      "query": "导出记忆 JSON 文件迁移",
+      "expect": ["cold.export"]
+    },
+    {
+      "id": "q_cold_03",
+      "category": "coldStart",
+      "query": "夜巡报告 Markdown 汇总",
+      "expect": ["cold.patrol"]
+    },
+    {
+      "id": "q_cold_04",
+      "category": "coldStart",
+      "query": "回收站彻底删除后能恢复吗",
+      "expect": ["cold.trash"]
+    },
+    {
+      "id": "q_cold_05",
+      "category": "coldStart",
+      "query": "工作记忆最多保留几条",
+      "expect": ["cold.limit"]
+    },
+    {
+      "id": "q_time_01",
+      "category": "timeDecay",
+      "query": "快照保留最近三十份清理",
+      "expect": ["time.snapshot.strong"]
+    },
+    {
+      "id": "q_time_02",
+      "category": "timeDecay",
+      "query": "向量索引重建条件 缓存",
+      "expect": ["time.index.strong"]
+    },
+    {
+      "id": "q_time_03",
+      "category": "timeDecay",
+      "query": "日志轮转保留十四天压缩",
+      "expect": ["time.log.strong"]
+    },
+    {
+      "id": "q_time_04",
+      "category": "timeDecay",
+      "query": "本地缓存过期时间 异步刷新",
+      "expect": ["time.cache.strong"]
+    },
+    {
+      "id": "q_time_05",
+      "category": "timeDecay",
+      "query": "本地接口进程令牌校验",
+      "expect": ["time.auth.strong"]
+    },
+    {
+      "id": "q_dup_01",
+      "category": "duplicate",
+      "query": "定时器 扫描 过期工作记忆",
+      "expect": ["dup.timer"]
+    },
+    {
+      "id": "q_dup_02",
+      "category": "duplicate",
+      "query": "面板接口令牌校验 401",
+      "expect": ["dup.ipc"]
+    },
+    {
+      "id": "q_dup_03",
+      "category": "duplicate",
+      "query": "蒸馏发送文本上限 一万二千字符",
+      "expect": ["dup.distill"]
+    },
+    {
+      "id": "q_dup_04",
+      "category": "duplicate",
+      "query": "旧数据库首次打开 脱敏迁移",
+      "expect": ["dup.migrate"]
+    },
+    {
+      "id": "q_dup_05",
+      "category": "duplicate",
+      "query": "自动捕获游标 配置表 重启",
+      "expect": ["dup.cursor"]
+    }
+  ]
+}
