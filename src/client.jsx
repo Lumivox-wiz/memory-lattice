@@ -661,17 +661,21 @@ const CSS = `
   border-radius: var(--ml-radius-md); background: var(--ml-danger-soft); color: var(--ml-danger); font-size: 12px; line-height: 1.5;
   overflow-wrap: anywhere; }
 .ml-onboarding-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.ml-onboarding-actions button, .ml-onboarding-row button {
+.ml-onboarding-skip-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.ml-onboarding-skip-hint { font-size: 11.5px; line-height: 1.5; color: var(--ml-text-2); min-width: 0; overflow-wrap: anywhere; }
+.ml-onboarding-actions button, .ml-onboarding-row button, .ml-onboarding-skip-row button {
   max-width: 100%; padding: 6px 12px; border: 1px solid var(--ml-border-strong); border-radius: var(--ml-radius-md);
   background: var(--ml-surface); color: var(--ml-text); font-size: 12.5px; line-height: 1.4; white-space: normal;
   overflow-wrap: anywhere; text-align: center; cursor: pointer;
   transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
-.ml-onboarding-actions button:not(:disabled):hover, .ml-onboarding-row button:not(:disabled):hover {
+.ml-onboarding-actions button:not(:disabled):hover, .ml-onboarding-row button:not(:disabled):hover, .ml-onboarding-skip-row button:not(:disabled):hover {
   background: var(--ml-surface-hover); border-color: var(--ml-accent); color: var(--ml-text); }
 @media (max-width: 380px) {
   .ml-onboarding { width: 100%; }
   .ml-onboarding-actions { justify-content: stretch; }
   .ml-onboarding-actions button { flex: 1 1 100%; }
+  .ml-onboarding-skip-row { justify-content: flex-start; }
+  .ml-onboarding-skip-row button { flex: 1 1 100%; }
   .ml-onboarding-path { flex-basis: 100%; }
 }
 `
@@ -1233,7 +1237,7 @@ export function App({ t, locale }) {
     api('/config').then((d) => {
       if (!alive || !d?.ok) return
       if (!languageTouchedRef.current) setLanguagePreference(normalizeLanguagePreference(d.settings?.uiLang))
-      if (d.settings && d.settings.onboardingDone !== true) setWizardOpen(true)
+      if (d.settings && d.settings.onboardingDone !== true && d.isNewInstall === true) setWizardOpen(true)
     }).catch(() => {})
     return () => { alive = false }
   }, [])
@@ -1280,7 +1284,9 @@ export function App({ t, locale }) {
   const saveWizard = async (mode) => {
     if (wizardSaving) return
     const denyAudit = wizardAuditNone === true && wizardAuditConfirm === true
-    const patch = mode === 'strict'
+    const patch = mode === 'skip'
+      ? { onboardingDone: true }
+      : mode === 'strict'
       ? { auditMode: 'all', onboardingDone: true }
       : {
         auditMode: denyAudit ? 'none' : 'all',
@@ -2227,7 +2233,11 @@ export function App({ t, locale }) {
                     <div className="ml-onboarding-desc">{tr('onboarding.backupHint')}</div>
                   </div>
                   <div className="ml-onboarding-actions">
-                    <button type="button" onClick={() => { setWizardStep(2); setWizardErr() }}>{tr('onboarding.next')}</button>
+                    <button type="button" onClick={() => { setWizardStep(2); setWizardErr('') }}>{tr('onboarding.next')}</button>
+                  </div>
+                  <div className="ml-onboarding-skip-row">
+                    <small className="ml-onboarding-skip-hint">{tr('onboarding.skipHint')}</small>
+                    <button type="button" onClick={() => saveWizard('skip')} disabled={wizardSaving}>{wizardSaving ? tr('onboarding.saving') : tr('onboarding.skip')}</button>
                   </div>
                   {!!wizardErr && <div className="ml-onboarding-err" role="alert">{wizardErr}</div>}
                 </>
@@ -2262,8 +2272,12 @@ export function App({ t, locale }) {
                     {wizardCopied === 'failed' && <div className="ml-onboarding-copy-status ml-onboarding-copy-fail" role="status">{tr('onboarding.copyFailed')}</div>}
                   </div>
                   <div className="ml-onboarding-actions">
-                    <button type="button" onClick={() => { setWizardStep(1); setWizardErr() }}>{tr('onboarding.back')}</button>
-                    <button type="button" onClick={() => { setWizardStep(3); setWizardErr() }}>{tr('onboarding.next')}</button>
+                    <button type="button" onClick={() => { setWizardStep(1); setWizardErr('') }}>{tr('onboarding.back')}</button>
+                    <button type="button" onClick={() => { setWizardStep(3); setWizardErr('') }}>{tr('onboarding.next')}</button>
+                  </div>
+                  <div className="ml-onboarding-skip-row">
+                    <small className="ml-onboarding-skip-hint">{tr('onboarding.skipHint')}</small>
+                    <button type="button" onClick={() => saveWizard('skip')} disabled={wizardSaving}>{wizardSaving ? tr('onboarding.saving') : tr('onboarding.skip')}</button>
                   </div>
                   {!!wizardErr && <div className="ml-onboarding-err" role="alert">{wizardErr}</div>}
                 </>
@@ -2296,20 +2310,24 @@ export function App({ t, locale }) {
                     </div>
                   </div>
                   <label className="ml-onboarding-check">
-                    <input type="checkbox" checked={wizardAuditNone} onChange={(e) => { const v = e.target.checked; setWizardAuditNone(v); if (!v) setWizardAuditConfirm(false); setWizardErr() }} />
+                    <input type="checkbox" checked={wizardAuditNone} onChange={(e) => { const v = e.target.checked; setWizardAuditNone(v); if (!v) setWizardAuditConfirm(false); setWizardErr('') }} />
                     <span>{tr('onboarding.auditNoneLabel')}</span>
                   </label>
                   {wizardAuditNone && (
                     <>
                       <div className="ml-onboarding-warn">{tr('onboarding.auditNoneWarn')}</div>
                       <label className="ml-onboarding-check">
-                        <input type="checkbox" checked={wizardAuditConfirm} onChange={(e) => { setWizardAuditConfirm(e.target.checked); setWizardErr() }} />
+                        <input type="checkbox" checked={wizardAuditConfirm} onChange={(e) => { setWizardAuditConfirm(e.target.checked); setWizardErr('') }} />
                         <span>{tr('onboarding.auditNoneConfirm')}</span>
                       </label>
                     </>
                   )}
                   <div className="ml-onboarding-actions">
-                    <button type="button" onClick={() => { setWizardStep(2); setWizardErr() }} disabled={wizardSaving}>{tr('onboarding.back')}</button>
+                    <button type="button" onClick={() => { setWizardStep(2); setWizardErr('') }} disabled={wizardSaving}>{tr('onboarding.back')}</button>
+                  </div>
+                  <div className="ml-onboarding-skip-row">
+                    <small className="ml-onboarding-skip-hint">{tr('onboarding.skipHint')}</small>
+                    <button type="button" onClick={() => saveWizard('skip')} disabled={wizardSaving}>{wizardSaving ? tr('onboarding.saving') : tr('onboarding.skip')}</button>
                   </div>
                   {!!wizardErr && <div className="ml-onboarding-err" role="alert">{wizardErr}</div>}
                 </>

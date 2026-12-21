@@ -150,13 +150,13 @@ A concise English quick start; the detailed documentation above is in Chinese.
 
 ## 首次启动向导
 
-首次安装，或旧配置里缺少 `onboardingDone` 字段时，打开面板会弹出 3 步向导；在你显式选择并确认之前，不会自动修改任何配置：
+仅在**真·新装**时打开面板会自动弹出 3 步向导：本地记忆库为空（没有记忆、人格快照、工作记忆、审核日志、夜巡报告等数据），且配置中除迁移标记外没有任何键。已有数据或已有配置的老用户升级后不会弹出向导——即使旧配置里缺少 `onboardingDone` 字段；如果宿主里是旧服务端（`/config` 没有 `isNewInstall` 字段）也不会弹。在你显式选择并确认之前，不会自动修改任何配置：
 
 1. **安全边界**：说明默认严格审核、本地存储与本地向量召回、默认不开启任何出站处理，并提示备份加密口令只从环境变量读取。
 2. **环境检测**：检测可用 Provider 与本机数据目录（可复制路径，复制失败时提示手动选择复制）。没有 Provider 也可以继续并完成向导，不影响本地记录与检索。
-3. **显式选择**：选择「保持严格」（只写入 `auditMode=all` 与 `onboardingDone=true`）或「应用推荐配置」（显式写入推荐值，不改动备份、加密、数据目录等其他键，也不开启出站或 embedding）。选择免审模式（`auditMode=none`）必须再勾选一次风险确认，否则推荐按钮保持禁用。
+3. **显式选择**：选择「保持严格」（只写入 `auditMode=all` 与 `onboardingDone=true`）、「应用推荐配置」（显式写入推荐值，不改动备份、加密、数据目录等其他键，也不开启出站或 embedding），或「跳过」（只写入 `onboardingDone=true`，不改动其他任何配置）。每一步都提供跳过按钮与说明。选择免审模式（`auditMode=none`）必须再勾选一次风险确认，否则推荐按钮保持禁用。
 
-确认保存后写入 `onboardingDone=true` 持久化到插件设置，之后启动不再弹出向导；旧配置缺少该字段按未完成处理，兼容已有设置与记忆数据。
+确认保存后写入 `onboardingDone=true` 持久化到插件设置，之后启动不再弹出向导；兼容已有设置与记忆数据。
 
 ## 截图
 
@@ -340,7 +340,7 @@ DSH 启动时会补跑关闭期间错过的夜巡、自动备份与人格合成�
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
 npm test               # 555 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（250 条）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（252 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 

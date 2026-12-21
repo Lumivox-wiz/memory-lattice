@@ -674,6 +674,8 @@ export const MESSAGES = {
     'onboarding.auditNoneConfirm': '我已理解风险，仍要关闭审核',
     'onboarding.saving': '保存中…',
     'onboarding.saveFailed': '保存失败：{error}',
+    'onboarding.skip': '跳过',
+    'onboarding.skipHint': '跳过仅标记已完成，不会修改其他配置。',
     'sidebar.modalCloseAria': '关闭记忆库弹窗',
   },
   en: {
@@ -1337,6 +1339,8 @@ export const MESSAGES = {
     'onboarding.auditNoneConfirm': 'I understand the risks and still want to turn off review',
     'onboarding.saving': 'Saving…',
     'onboarding.saveFailed': 'Save failed: {error}',
+    'onboarding.skip': 'Skip',
+    'onboarding.skipHint': 'Skipping only marks setup complete and changes no other settings.',
     'sidebar.modalCloseAria': 'Close Memory Lattice dialog',
   },
 }

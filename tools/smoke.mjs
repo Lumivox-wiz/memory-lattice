@@ -4874,7 +4874,28 @@ console.log('\n[38] T2.2b onboarding wizard guards')
   })
   const wPost = await callApi(wHandler, '/config', { method: 'POST', body: { patch: { onboardingDone: true } } })
   const wGet = await callApi(wHandler, '/config')
-  check('T2.2b 配置兼容：onboardingDone 默认 false、configKeys 导出且可写',
+  const freshRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t22b-fresh-'))
+  const freshCfgRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t22b-cfg-'))
+  const freshDeps = (root) => ({
+    vaultDir: () => root, sessionToken: 'test-token',
+    getSettings: () => ({}), configKeys: wSchemaKeys,
+    applySettings: async () => {},
+  })
+  const freshHandler = createApi(freshDeps(freshRoot))
+  const freshCfgHandler = createApi(freshDeps(freshCfgRoot))
+  const freshGetNew = await callApi(freshHandler, '/config')
+  getDb(freshRoot).prepare("INSERT INTO memories (layer, kind, title, body, status, strength, interval_hours, due_at) VALUES ('ltm', 'knowledge', 'seed', 'seed', 'active', 1, 24, ?)").run(new Date().toISOString())
+  const freshGetData = await callApi(freshHandler, '/config')
+  setConfig(getDb(freshCfgRoot), 'lastBackupAt', '2026-01-01T00:00:00.000Z')
+  const freshGetCfgOnly = await callApi(freshCfgHandler, '/config')
+  const freshNewOk = freshGetNew.code === 200 && freshGetNew.body?.isNewInstall === true
+  const freshDataOk = freshGetData.code === 200 && freshGetData.body?.isNewInstall === false
+  const freshCfgOnlyOk = freshGetCfgOnly.code === 200 && freshGetCfgOnly.body?.isNewInstall === false
+  closeDb(freshRoot)
+  closeDb(freshCfgRoot)
+  try { rmSync(freshRoot, { recursive: true, force: true }) } catch {}
+  try { rmSync(freshCfgRoot, { recursive: true, force: true }) } catch {}
+  check('T2.2b 配置兼容与新装判定：onboardingDone 默认 false、configKeys 导出且可写，isNewInstall 仅空库且无额外配置为 true',
     onboardingSchema?.type === 'boolean'
     && onboardingSchema?.meta?.default === false
     && indexSrc.includes('  onboardingDone: z.boolean().default(false),')
@@ -4882,8 +4903,9 @@ console.log('\n[38] T2.2b onboarding wizard guards')
     && wSchemaKeys.includes('onboardingDone') && wSchemaKeys.includes('auditMode') && !wSchemaKeys.includes('vaultDir')
     && wPost.code === 200 && eq(wPost.body.applied, ['onboardingDone'])
     && wPatch?.onboardingDone === true
-    && wGet.code === 200 && wGet.body?.settings?.onboardingDone === true,
-    JSON.stringify({ type: onboardingSchema?.type, def: onboardingSchema?.meta?.default, keysHasOnboarding: wSchemaKeys.includes('onboardingDone'), postCode: wPost.code, applied: wPost.body?.applied, get: wGet.body?.settings?.onboardingDone }))
+    && wGet.code === 200 && wGet.body?.settings?.onboardingDone === true
+    && freshNewOk && freshDataOk && freshCfgOnlyOk,
+    JSON.stringify({ type: onboardingSchema?.type, def: onboardingSchema?.meta?.default, keysHasOnboarding: wSchemaKeys.includes('onboardingDone'), postCode: wPost.code, applied: wPost.body?.applied, get: wGet.body?.settings?.onboardingDone, freshNewOk, freshDataOk, freshCfgOnlyOk, freshNewRaw: freshGetNew.body?.isNewInstall, freshDataRaw: freshGetData.body?.isNewInstall, freshCfgRaw: freshGetCfgOnly.body?.isNewInstall }))
 
   const startupStart = clientSrc.indexOf('  // 启动时读取已持久化的手动语言选择')
   const startupEnd = startupStart >= 0 ? clientSrc.indexOf('\n  }, [])', startupStart) : -1
@@ -4905,6 +4927,7 @@ console.log('\n[38] T2.2b onboarding wizard guards')
     'recommendedDistill', 'recommendedEmbedding', 'recommendedPersona',
     'auditNoneLabel', 'auditNoneWarn', 'auditNoneConfirm',
     'optionStrictAction', 'optionRecommendedAction',
+    'skip', 'skipHint',
   ]
   const wizardOpenTrueCount = (clientSrc.match(/setWizardOpen\(true\)/g) || []).length
   const wizardModalOk = wizardUi.includes('className="ml-modal ml-onboarding" role="dialog" aria-modal="true"')
@@ -4923,24 +4946,32 @@ console.log('\n[38] T2.2b onboarding wizard guards')
     && copyBlock.includes("setWizardCopied('failed')")
     && (copyBlock.match(/setWizardCopied\('failed'\)/g) || []).length >= 2
     && wizardUi.includes("tr('onboarding.copyFailed')")
+  const wizardSkipBtnCount = (wizardUi.match(/onClick=\{\(\) => saveWizard\('skip'\)\} disabled=\{wizardSaving\}/g) || []).length
+  const wizardSkipHintCount = (wizardUi.match(/tr\('onboarding\.skipHint'\)/g) || []).length
   check('T2.2b 向导 UI 结构：启动读取 /config 条件打开，3 步模态与键/关闭/复制兜底',
     startupBlock.length > 0
     && startupBlock.includes("api('/config').then((d) => {")
-    && startupBlock.includes('if (d.settings && d.settings.onboardingDone !== true) setWizardOpen(true)')
+    && startupBlock.includes('if (d.settings && d.settings.onboardingDone !== true && d.isNewInstall === true) setWizardOpen(true)')
+    && !startupBlock.includes('if (d.settings && d.settings.onboardingDone !== true) setWizardOpen(true)')
     && !startupBlock.includes('method: \'POST\'') && !startupBlock.includes('saveWizard')
     && wizardOpenTrueCount === 1
     && wizardUi.length > 0 && wizardModalOk && wizardStepsOk && wizardKeysOk
+    && wizardSkipBtnCount === 3 && wizardSkipHintCount === 3
     && wizardCfgSecCount === 5
     && step2LoadOk && copyFallbackOk,
-    JSON.stringify({ startupLen: startupBlock.length, wizardUiLen: wizardUi.length, wizardModalOk, wizardStepsOk, wizardKeysOk, wizardCfgSecCount, provLen: provBlock.length, copyLen: copyBlock.length, copyFallbackOk }))
+    JSON.stringify({ startupLen: startupBlock.length, wizardUiLen: wizardUi.length, wizardModalOk, wizardStepsOk, wizardKeysOk, wizardSkipBtnCount, wizardSkipHintCount, wizardCfgSecCount, provLen: provBlock.length, copyLen: copyBlock.length, copyFallbackOk }))
 
   const swStart = clientSrc.indexOf('  const saveWizard = async (mode) => {')
   const swEnd = swStart >= 0 ? clientSrc.indexOf("\n  useEffect(() => { if (tab === 'overview')", swStart) : -1
   const swBlock = swStart >= 0 && swEnd > swStart ? clientSrc.slice(swStart, swEnd) : ''
   const saveCalls = (clientSrc.match(/saveWizard\(/g) || []).length
-  const saveCallbacksOk = saveCalls === 2
+  const saveCallsInUi = (wizardUi.match(/saveWizard\(/g) || []).length
+  const skipBtnCount = (wizardUi.match(/onClick=\{\(\) => saveWizard\('skip'\)\} disabled=\{wizardSaving\}/g) || []).length
+  const skipSavingBtnCount = (wizardUi.match(/onClick=\{\(\) => saveWizard\('skip'\)\} disabled=\{wizardSaving\}>\{wizardSaving \? tr\('onboarding\.saving'\) : tr\('onboarding\.skip'\)\}<\/button>/g) || []).length
+  const saveCallbacksOk = saveCalls === 5 && saveCallsInUi === 5 && skipBtnCount === 3 && skipSavingBtnCount === 3
     && wizardUi.includes("onClick={() => saveWizard('strict')} disabled={wizardSaving}")
     && wizardUi.includes("onClick={() => saveWizard('recommended')} disabled={wizardSaving || (wizardAuditNone && !wizardAuditConfirm)}")
+  const skipPatchOk = swBlock.includes("      ? { onboardingDone: true }\n      : mode === 'strict'")
   const strictPatchOk = swBlock.includes("? { auditMode: 'all', onboardingDone: true }")
   const recMatch = swBlock.match(/: \{\n        auditMode: denyAudit \? 'none' : 'all',([\s\S]*?)\n      \}/)
   const recPatch = recMatch ? recMatch[0] : ''
@@ -4955,16 +4986,17 @@ console.log('\n[38] T2.2b onboarding wizard guards')
   const noForbiddenPatchKeys = !swBlock.includes('backupAuto') && !swBlock.includes('backupEncrypt') && !swBlock.includes('vaultDir')
   const denyAuditOk = swBlock.includes('const denyAudit = wizardAuditNone === true && wizardAuditConfirm === true')
     && swBlock.includes("auditMode: denyAudit ? 'none' : 'all',")
-  const saveGuardUiOk = (wizardUi.match(/disabled=\{wizardSaving/g) || []).length >= 2
-    && (wizardUi.match(/wizardSaving \? tr\('onboarding\.saving'\)/g) || []).length === 2
+  const saveGuardUiOk = (wizardUi.match(/disabled=\{wizardSaving/g) || []).length >= 5
+    && (wizardUi.match(/wizardSaving \? tr\('onboarding\.saving'\)/g) || []).length === 5
   const failBranchOk = swBlock.includes("if (!r || !r.ok) {\n        setWizardErr(tr('onboarding.saveFailed', { error: errText(r && r.error) }))\n        return\n      }")
     && swBlock.includes("setWizardErr(tr('onboarding.saveFailed', { error: errText(e?.message || e) }))")
   const closeCalls = (swBlock.match(/setWizardOpen\(false\)/g) || []).length
   const closeAfterSuccess = swBlock.indexOf('setCfg(') >= 0 && swBlock.indexOf('setWizardOpen(false)') > swBlock.indexOf('setCfg(')
   const savingStateOk = swBlock.includes('if (wizardSaving) return')
     && swBlock.includes('setWizardSaving(true)') && swBlock.includes('setWizardSaving(false)')
-  check('T2.2b 保存与安全边界：仅按钮回调保存、严格/推荐 patch 精确、免审双确认、失败保持打开',
+  check('T2.2b 保存与安全边界：仅按钮回调保存、跳过/严格/推荐 patch 精确、免审双确认、失败保持打开',
     swBlock.length > 0 && saveCallbacksOk
+    && skipPatchOk
     && strictPatchOk
     && eq(recKeys, expectedRecKeys) && recValuesOk && noForbiddenPatchKeys
     && denyAuditOk
@@ -4972,7 +5004,7 @@ console.log('\n[38] T2.2b onboarding wizard guards')
     && saveGuardUiOk
     && failBranchOk && closeCalls === 1 && closeAfterSuccess
     && savingStateOk,
-    JSON.stringify({ swLen: swBlock.length, saveCalls, strictPatchOk, recKeys, recValuesOk, noForbiddenPatchKeys, denyAuditOk, saveGuardUiOk, failBranchOk, closeCalls, closeAfterSuccess, savingStateOk }))
+    JSON.stringify({ swLen: swBlock.length, saveCalls, saveCallsInUi, skipBtnCount, skipSavingBtnCount, skipPatchOk, strictPatchOk, recKeys, recValuesOk, noForbiddenPatchKeys, denyAuditOk, saveGuardUiOk, failBranchOk, closeCalls, closeAfterSuccess, savingStateOk }))
 
   const zhDict = i18n.MESSAGES['zh-CN']
   const enDict = i18n.MESSAGES.en
@@ -4998,7 +5030,7 @@ console.log('\n[38] T2.2b onboarding wizard guards')
   const wizardUiCopy = wizardUi.replace(/effectiveLanguage === 'en' \? ', ' : '、'/g, '')
   const wizardNoHardcoded = !/[\u4e00-\u9fff]/.test(wizardUiCopy) && !/[\u3000-\u303f\uff00-\uffef]/.test(wizardUiCopy)
   check('T2.2b i18n 完整性：onboarding.* 中英键集/占位符一致，英文非空非中文且向导无硬编码中文',
-    zhWizardKeys.length >= 44 && eq(zhWizardKeys, enWizardKeys)
+    zhWizardKeys.length >= 47 && eq(zhWizardKeys, enWizardKeys)
     && requiredWizardI18nOk && placeholdersOk && enTextOk && zhTextOk && inSourceTwice
     && wizardTrOk && wizardNoHardcoded,
     JSON.stringify({ zh: zhWizardKeys.length, en: enWizardKeys.length, requiredWizardI18nOk, placeholdersOk, enTextOk, zhTextOk, inSourceTwice, wizardTrCount: wizardTrKeys.length, wizardTrOk, wizardNoHardcoded }))

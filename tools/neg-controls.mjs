@@ -307,11 +307,13 @@ const cases = [
   { name: '调度健康卡去掉 overdue 警告样式类', file: 'src/client.jsx', from: "{!!s.overdue && <span className=\"ml-schedule-overdue\">{tr('schedule.overdue')}</span>}", to: "{!!s.overdue && <span className=\"ml-schedule-late\">{tr('schedule.overdue')}</span>}", expect: 'T4.2b 调度健康卡' },
   { name: 'schedule.nextAt 英文占位符改名（与中文不一致）', file: 'src/i18n.js', from: "'schedule.nextAt': 'Next expected: {time}',", to: "'schedule.nextAt': 'Next expected: {when}',", expect: 'T4.2b i18n 完整性' },
   { name: 'formatScheduleTime 无效时间返回原文而非空串', file: 'src/client.jsx', from: "  else if (/^\\d{4}-\\d{2}-\\d{2}T/.test(s) || /^\\d{4}-\\d{2}-\\d{2}$/.test(s)) d = new Date(s)\n  else return ''", to: "  else if (/^\\d{4}-\\d{2}-\\d{2}T/.test(s) || /^\\d{4}-\\d{2}-\\d{2}$/.test(s)) d = new Date(s)\n  else return s", expect: 'T4.2b 安全时间与样式' },
-  // T2.2b 首次启动向导（4 条新增守卫各配一条负向控制）
+  // T2.2b 首次启动向导（4 条守卫共配 6 条负向控制：含新装判定与跳过 patch）
   { name: 'onboardingDone 默认值被改成 true（首次安装不再弹向导）', file: 'index.js', from: '  onboardingDone: z.boolean().default(false),', to: '  onboardingDone: z.boolean().default(true),', expect: 'T2.2b 配置兼容' },
-  { name: '向导自动打开条件被写死为 false（首启向导不再出现）', file: 'src/client.jsx', from: '      if (d.settings && d.settings.onboardingDone !== true) setWizardOpen(true)', to: '      if (false) setWizardOpen(true)', expect: 'T2.2b 向导 UI 结构' },
+  { name: '向导丢掉新装判定（旧用户升级被强制弹向导）', file: 'src/client.jsx', from: '      if (d.settings && d.settings.onboardingDone !== true && d.isNewInstall === true) setWizardOpen(true)', to: '      if (d.settings && d.settings.onboardingDone !== true) setWizardOpen(true)', expect: 'T2.2b 向导 UI 结构' },
   { name: '免审模式不再要求二次确认（只勾选即可关闭审核）', file: 'src/client.jsx', from: '    const denyAudit = wizardAuditNone === true && wizardAuditConfirm === true', to: '    const denyAudit = wizardAuditNone === true', expect: 'T2.2b 保存与安全边界' },
   { name: '英文推荐徽标占位符改名（与中文不一致）', file: 'src/i18n.js', from: "'onboarding.providerFound': '{count} provider(s) detected: {names}',", to: "'onboarding.providerFound': '{count} provider(s) detected: {list}',", expect: 'T2.2b i18n 完整性' },
+  { name: 'isNewInstall 判定恒为 true（已有数据老用户仍被弹向导）', file: 'lib/api.js', from: '          const isNewInstall = !hasData && onlyMigration', to: '          const isNewInstall = true', expect: 'T2.2b 配置兼容与新装判定' },
+  { name: '跳过按钮顺带改 auditMode（只应写完成标记）', file: 'src/client.jsx', from: "      ? { onboardingDone: true }\n      : mode === 'strict'", to: "      ? { onboardingDone: true, auditMode: 'all' }\n      : mode === 'strict'", expect: 'T2.2b 保存与安全边界' },
   // T3.1a 外部同步目录支持（3 条新增守卫各配一条负向控制）
   { name: '外部目录缺失不再报 backup-dir-missing（被误判成非目录）', file: 'lib/backup.js', from: "          if (!pathExistsSafe(target)) fail('backup-dir-missing')", to: "          if (false) fail('backup-dir-missing')", expect: 'T3.1a 备份目录解析' },
   { name: '已存在外部同步目录被拒绝回退（外部目录不可用）', file: 'lib/backup.js', from: "          else { dir = target; external = true; fallback = false; error = '' }", to: "          else { fail('backup-dir-missing') }", expect: 'T3.1a 外部同步目录' },
