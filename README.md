@@ -209,7 +209,7 @@ A concise English quick start; the detailed documentation above is in Chinese.
 
 **① 聊两句，让它记住你**
 
-正常对话即可。说过的话会进短期记忆；开启「蒸馏」后由模型压成精炼条目（默认关，开启需选 Provider）。
+正常对话即可。说过的话会进短期记忆；开启「蒸馏」后由模型压成精炼条目（默认关，开启需选 Provider）。未开启蒸馏（或蒸馏失败回退）时，原始捕获会在本地做确定性清洗（去掉 Markdown 装饰、多余空白与重复角色模板噪声），不调用模型。
 
 **② 去审核中心放行**
 
@@ -321,8 +321,8 @@ BM25 是字面匹配，「换个说法就召回不到」是结构性死角。两
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 526 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（221 条）
+npm test               # 530 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（225 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 

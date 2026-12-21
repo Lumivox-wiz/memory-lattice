@@ -4305,6 +4305,93 @@ console.log('\n[31] T1.5b embedding UI & i18n guards')
     'reqLines=' + embedReqLines.length)
 }
 
+// ============ 32. T2.1 无 LLM 捕获降噪 ============
+console.log('\n[32] T2.1 raw capture cleanup')
+{
+  const messy = [
+    '## 标题：方案讨论',
+    '> 用户：用户：先看结论：把间隔调成 365 天',
+    '',
+    '',
+    '- 要点一：保留 MAX_INTERVAL_H = 8760',
+    '2. 结论：先修生命周期',
+    '---',
+    '助手：',
+    'User: User: done at 12:30',
+    '```js',
+    '# 代码里的注释不是标题',
+    '- not a list',
+    'const n = 42',
+    '```',
+    '***',
+    '用户：\u200b',
+  ].join('\r\n')
+  const cleaned = captureMod.cleanRawTurn(messy)
+  const cleanedLines = cleaned.split('\n')
+  check('cleanRawTurn 清洗 Markdown/空白/角色噪声并保留代码块与结论（幂等）',
+    cleaned === captureMod.cleanRawTurn(cleaned)
+    && !cleaned.includes('\r') && !/[\u200b\u200c\u200d\u2060\ufeff\u00ad]/.test(cleaned)
+    && !/\n{3,}/.test(cleaned) && cleanedLines.every((l) => l === l.trimEnd())
+    && cleaned.includes('标题：方案讨论') && !cleaned.includes('## 标题')
+    && cleaned.includes('用户：先看结论：把间隔调成 365 天') && !cleaned.includes('用户：用户：')
+    && cleaned.includes('要点一：保留 MAX_INTERVAL_H = 8760') && !cleaned.includes('- 要点一')
+    && cleaned.includes('结论：先修生命周期') && !cleaned.includes('2. 结论')
+    && cleaned.includes('User: done at 12:30') && !cleaned.includes('User: User:')
+    && cleaned.includes('# 代码里的注释不是标题') && cleaned.includes('- not a list') && cleaned.includes('const n = 42')
+    && !cleanedLines.some((l) => { const t = l.trim(); return t === '---' || t === '***' || /^(用户|助手|User|Assistant)\s*[:：]\s*$/.test(t) }),
+    JSON.stringify(cleaned))
+
+  const cleanCapRoot = mkdtempSync(path.join(tmpdir(), 'ml-clean-cap-'))
+  const rawTurn = `# 用户：用户：决定把缓存上限设为 2048\n> 这是引用\n---\n- 结论：保留 42 条\n${'补充说明。'.repeat(40)}`
+  const r2 = await captureTurn({ root: cleanCapRoot, llm: null, route: null, turnText: rawTurn, sessionId: 'clean-s1', captureMinChars: 10, distillEnabled: false })
+  const row2 = getDb(cleanCapRoot).prepare("SELECT title, body, tags, layer, kind, source FROM memories WHERE title LIKE '[原始捕获]%' ORDER BY id DESC LIMIT 1").get()
+  check('无 LLM 原始捕获标题取有效首行、正文已清洗且来源字段正确',
+    r2.mode === 'raw' && r2.written === 1 && !!row2
+    && row2.title === '[原始捕获] 用户：决定把缓存上限设为 2048'
+    && row2.body.includes('用户：决定把缓存上限设为 2048') && row2.body.includes('这是引用') && row2.body.includes('结论：保留 42 条')
+    && !row2.body.includes('> 这是引用') && !row2.body.includes('---') && !row2.body.includes('# 用户') && !row2.body.includes('用户：用户：')
+    && row2.tags === '["raw"]' && row2.layer === 'stm' && row2.kind === 'event' && row2.source === 'auto',
+    JSON.stringify({ r2, row2 }))
+
+  const junkRoot = mkdtempSync(path.join(tmpdir(), 'ml-clean-junk-'))
+  const junk = '---\r\n\r\n***\r\n> \r\n- \r\n##\r\n用户：\r\n\u200b'.repeat(10)
+  const rj = await captureTurn({ root: junkRoot, llm: null, route: null, turnText: junk, sessionId: 'junk', captureMinChars: 10, distillEnabled: false })
+  const junkCount = getDb(junkRoot).prepare('SELECT COUNT(*) n FROM memories').get().n
+  const longRoot = mkdtempSync(path.join(tmpdir(), 'ml-clean-long-'))
+  const longTurn = `开头决定：使用 SQLite 存储向量索引。${'背景说明文字。'.repeat(400)}\n${'中间过程内容。'.repeat(900)}\n最终结论：保留 48 小时清理窗口，命中后晋升。${'收尾说明。'.repeat(50)}`
+  const rl = await captureTurn({ root: longRoot, llm: null, route: null, turnText: longTurn, sessionId: 'long', captureMinChars: 10, distillEnabled: false })
+  const longRow = getDb(longRoot).prepare("SELECT body FROM memories WHERE title LIKE '[原始捕获]%' ORDER BY id DESC LIMIT 1").get()
+  check('纯装饰空内容不写垃圾卡且长对话保留头尾结论',
+    rj.mode === 'skipped' && rj.written === 0 && junkCount === 0
+    && rl.mode === 'raw' && rl.written === 1 && !!longRow
+    && longRow.body.includes('开头决定') && longRow.body.includes('最终结论')
+    && longRow.body.includes('中间省略') && longRow.body.length <= 6500,
+    JSON.stringify({ rj, junkCount, rl, len: longRow?.body?.length }))
+
+  const fbRoot = mkdtempSync(path.join(tmpdir(), 'ml-clean-fallback-'))
+  const fbTurn = '# 会话标题\n用户：' + '蒸馏失败后应回退为清洗后的原始捕获，保留决定与数字 2026。'.repeat(4)
+  const failLlm = {
+    listProviders: () => [{ id: 'p' }],
+    listModels: async () => [{ id: 'm' }],
+    stream: async function* () { throw new Error('mock-distill-fail') },
+  }
+  const fbOpts = { root: fbRoot, llm: failLlm, route: { provider: 'p', model: 'm' }, captureMinChars: 20, distillEnabled: true }
+  const rfb = await captureTurn({ ...fbOpts, turnText: fbTurn, sessionId: 'fb' })
+  const fbRow = getDb(fbRoot).prepare('SELECT title, body, source, layer, kind FROM memories ORDER BY id DESC LIMIT 1').get()
+  const rfb2 = await captureTurn({ ...fbOpts, turnText: fbTurn, sessionId: 'fb' })
+  const rfbOther = await captureTurn({ ...fbOpts, turnText: fbTurn, sessionId: 'fb-other' })
+  const capSrc = readFileSync(new URL('../lib/capture.js', import.meta.url), 'utf8')
+  check('蒸馏回退与游标重复跳过契约不变且蒸馏输入仍为原始文本',
+    rfb.mode === 'raw' && rfb.written === 1 && !!rfb.error && rfb.skippedDuplicate === 0
+    && !!fbRow && fbRow.source === 'auto-fallback' && fbRow.layer === 'stm' && fbRow.kind === 'event'
+    && fbRow.title.startsWith('[原始捕获] ') && fbRow.title.includes('会话标题')
+    && fbRow.body.includes('用户：蒸馏失败后') && !fbRow.body.includes('# 会话标题')
+    && rfb2.written === 0 && rfb2.skippedDuplicate === 1
+    && rfbOther.written === 0 && rfbOther.skippedDuplicate === 1
+    && capSrc.includes('const items = await distillTurn(llm, route, text)'),
+    JSON.stringify({ rfb, fbRow: fbRow && { title: fbRow.title, source: fbRow.source }, rfb2, rfbOther }))
+}
+
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
 const saidSmoke = Number((/npm test\s+#\s*(\d+)\s*项守卫/.exec(readme) || [])[1])
 check('README 声明的守卫数与实测一致', saidSmoke === pass + fail + 1, `README=${saidSmoke} 实测=${pass + fail + 1}`)

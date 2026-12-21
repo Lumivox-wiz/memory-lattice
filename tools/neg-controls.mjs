@@ -280,6 +280,11 @@ const cases = [
   { name: '测试完成后不再刷新 embedding 状态', file: 'src/client.jsx', from: "      await loadEmbeddingStatus()\n    } catch (e) {\n      if (embeddingMountedRef.current) setTestErr(tr('embedding.testError', { error: resolveEmbeddingError(e?.message || e) }))", to: "      void 0\n    } catch (e) {\n      if (embeddingMountedRef.current) setTestErr(tr('embedding.testError', { error: resolveEmbeddingError(e?.message || e) }))", expect: 'embedding 状态/错误/加载态齐全' },
   { name: 'model-files-missing reason 映射错位（原因本地化失真）', file: 'src/client.jsx', from: "'model-files-missing': 'embedding.reason.model-files-missing',", to: "'model-files-missing': 'embedding.reason.model-path-missing',", expect: 'embedding 原因本地化覆盖状态与已知 reason' },
   { name: '检测按钮去掉禁用防重复', file: 'src/client.jsx', from: 'disabled={testBusy}', to: 'disabled={false}', expect: 'embedding 按钮禁用防重复' },
+  // T2.1 无 LLM 捕获降噪（4 条新增守卫各配一条负向控制）
+  { name: '原始清洗不去 Markdown 标题装饰', file: 'lib/capture.js', from: "    s = s.replace(/^#{1,6}(?=\\s|$|[\\u4e00-\\u9fff])\\s*/, '')", to: "    s = s // mutated: 不清洗 Markdown 标题", expect: 'cleanRawTurn 清洗 Markdown' },
+  { name: '原始捕获跳过清洗直接写原文', file: 'lib/capture.js', from: "    const cleaned = cleanRawTurn(text)\n    const title = rawTitleFromCleaned(cleaned)", to: "    const cleaned = text // mutated: 跳过清洗\n    const title = rawTitleFromCleaned(cleaned)", expect: '无 LLM 原始捕获标题取有效首行' },
+  { name: '原始捕获正文缩短丢结论', file: 'lib/capture.js', from: '    const body = takeHeadTail(cleaned, 6000)', to: '    const body = takeHeadTail(cleaned, 60)', expect: '纯装饰空内容不写垃圾卡' },
+  { name: '蒸馏失败回退来源标记丢失', file: 'lib/capture.js', from: "      const written = writeRaw('auto-fallback')", to: "      const written = writeRaw('auto')", expect: '蒸馏回退与游标重复跳过契约不变' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
