@@ -247,6 +247,12 @@ const cases = [
   { name: '模型切换时旧 model 不清除（rows 残留旧模型）', file: 'lib/embed-index.js', from: 'model = excluded.model,', to: 'model = model,', expect: '模型/dim 切换清旧重建' },
   { name: '索引失败也返回 ok:true', file: 'lib/embed-index.js', from: '    ok: false,\n    status,', to: '    ok: true,\n    status,', expect: 'embed 失败/非法向量/异常保留旧向量且无半写' },
   { name: '索引范围把 rejected 也算进去', file: 'lib/embed-index.js', from: "const INDEXABLE_WHERE = `deleted_at IS NULL AND status IN ('active','pending','sleeping')`", to: "const INDEXABLE_WHERE = `deleted_at IS NULL AND status IN ('active','pending','sleeping','rejected')`", expect: 'deleted/rejected 不索引且 purge/wipe 清向量' },
+  // T1.3 混合检索融合与合成评测
+  { name: '非法 embedding 参数也启用通道', file: 'lib/store.js', from: 'const embeddingActive = embeddingRequestValid(embeddingVector, embeddingModel, embeddingDim)', to: 'const embeddingActive = Array.isArray(embeddingVector)', expect: '无/非法 embedding 参数结果与旧路径逐项一致且不依赖向量表' },
+  { name: 'embedding 单独命中被候选闸门挡掉', file: 'lib/store.js', from: 'if (!literalOk && sem < vectorMin && !(emb > 0)) continue', to: 'if (!literalOk && sem < vectorMin) continue', expect: '合法合成向量救回字面未命中并标记 _viaEmbedding/_matchKind' },
+  { name: '向量哈希不匹配仍参与排序', file: 'lib/store.js', from: 'if (String(row.content_hash) !== sourceHash(memRow)) continue', to: 'if (false) continue', expect: 'stale 哈希/模型/dim 不匹配与损坏 BLOB 安全跳过' },
+  { name: '向量表异常不再安全回退', file: 'lib/store.js', from: '      embeddingScores = scoreVecs\n    } catch {\n      embeddingScores = null\n    }', to: '      embeddingScores = scoreVecs\n    } catch (e) {\n      throw e\n    }', expect: 'database 异常或空向量表安全回退' },
+  { name: '评测忘记传查询 embedding 向量', file: 'tools/eval-recall.mjs', from: '      embeddingVector: queryEmbedding.vectors[qi],', to: '      embeddingVector: null,', expect: 'eval 基线不变且合成 embedding synonym 提升、冷启动回退一致' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

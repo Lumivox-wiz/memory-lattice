@@ -1,0 +1,26 @@
+{
+  "model": "synthetic-concepts",
+  "description": "Deterministic concept groups for synthetic embedding retrieval evaluation only; not a real model.",
+  "concepts": [
+    {
+      "id": "backup-secret",
+      "phrases": ["秘钥放在哪里", "加密备份口令"]
+    },
+    {
+      "id": "stm-promotion",
+      "phrases": ["草稿条目如何转正", "短期记忆晋升"]
+    },
+    {
+      "id": "ebbinghaus-decay",
+      "phrases": ["很久不用的资料为什么会淡忘", "艾宾浩斯遗忘曲线"]
+    },
+    {
+      "id": "persona-fallback",
+      "phrases": ["离线方式如何生成性格概述", "人格画像本地回退"]
+    },
+    {
+      "id": "latency-debug",
+      "phrases": ["响应变慢该看哪些指标", "接口延迟排查"]
+    }
+  ]
+}

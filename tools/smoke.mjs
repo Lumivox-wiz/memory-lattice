@@ -5,6 +5,7 @@
 import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, readdirSync, utimesSync, copyFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { getDb, setConfig, closeDb, closeAllDb } from '../lib/db.js'
 import * as eb from '../lib/ebbinghaus.js'
 import * as store from '../lib/store.js'
@@ -3302,6 +3303,185 @@ async function makeReadyService(model, dim, embedFn) {
       r1, ids, st1, beforePurgeOne, afterPurgeOne, beforePurgeAll, afterPurgeAll,
       rw, vecBeforeWipe, vecAfterWipe, lim1, limCalls1, limSeen1, limRows1, limStats1, lim2, limCalls, limSeen, limStats2,
       removedOne, afterRemoveOne, cleared, afterClear, badStats,
+    }))
+}
+
+// ============ 27. T1.3 混合检索融合与合成评测 ============
+console.log('\n[27] T1.3 hybrid embedding fusion & synthetic eval')
+{
+  const eRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t13-compat-'))
+  const compatA = store.writeMemory(eRoot, {
+    layer: 'ltm', kind: 'knowledge', title: '兼容甲 T13', body: '字面命中通道保持稳定', tags: ['兼容'], status: 'active',
+  })
+  const cDb = getDb(eRoot)
+  cDb.exec('DROP TABLE memory_vectors')
+  const baseOpts = { layers: ['ltm'], vector: false, minScore: 0 }
+  const baseHits = store.search(eRoot, '字面命中通道', baseOpts)
+  const invalidVariants = [
+    {},
+    { embeddingVector: null },
+    { embeddingVector: [1, 0], embeddingModel: '', embeddingDim: 2 },
+    { embeddingVector: [1, 0], embeddingModel: 'synthetic-concepts', embeddingDim: 0 },
+    { embeddingVector: [1, 0], embeddingModel: 'synthetic-concepts', embeddingDim: 2.5 },
+    { embeddingVector: 'bad', embeddingModel: 'synthetic-concepts', embeddingDim: 2 },
+    { embeddingVector: [1, 0, 0], embeddingModel: 'synthetic-concepts', embeddingDim: 2 },
+    { embeddingVector: [1, NaN], embeddingModel: 'synthetic-concepts', embeddingDim: 2 },
+    { embeddingVector: [1, Infinity], embeddingModel: 'synthetic-concepts', embeddingDim: 2 },
+    { embeddingVector: [1, 'x'], embeddingModel: 'synthetic-concepts', embeddingDim: 2 },
+  ]
+  const variantResults = invalidVariants.map((extra) => store.search(eRoot, '字面命中通道', { ...baseOpts, ...extra }))
+  check('无/非法 embedding 参数结果与旧路径逐项一致且不依赖向量表',
+    baseHits.length === 1 && baseHits[0].id === compatA.id
+    && !('_viaEmbedding' in baseHits[0])
+    && variantResults.every((result) => eq(result, baseHits)),
+    JSON.stringify({ n: baseHits.length, keys: baseHits[0] ? Object.keys(baseHits[0]) : [], variants: variantResults.map((v) => v.length) }))
+}
+{
+  const fRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t13-fuse-'))
+  const target = store.writeMemory(fRoot, {
+    layer: 'ltm', kind: 'knowledge', title: '目标条目', body: '普通内容不含查询词', tags: ['融合'], status: 'active',
+  })
+  const literalDoc = store.writeMemory(fRoot, {
+    layer: 'ltm', kind: 'knowledge', title: '字面条目', body: '量子纠缠暗号字面命中文档', tags: ['融合'], status: 'active',
+  })
+  const db = getDb(fRoot)
+  const insertVec = db.prepare(`INSERT INTO memory_vectors
+    (memory_id, model, dim, content_hash, vector, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+  const ts = '2026-01-01T00:00:00.000Z'
+  const targetRow = db.prepare('SELECT title, body, tags FROM memories WHERE id = ?').get(target.id)
+  const literalRow = db.prepare('SELECT title, body, tags FROM memories WHERE id = ?').get(literalDoc.id)
+  insertVec.run(target.id, 'synthetic-concepts', 3, embedIndex.sourceHash(targetRow), embedIndex.encodeVector([1, 0, 0]), ts)
+  insertVec.run(literalDoc.id, 'synthetic-concepts', 3, embedIndex.sourceHash(literalRow), embedIndex.encodeVector([1, 0, 0]), ts)
+  const fusedHits = store.search(fRoot, '量子纠缠暗号', {
+    layers: ['ltm'], vector: false, minScore: 0.3, limit: 5,
+    embeddingVector: [1, 0, 0], embeddingModel: 'synthetic-concepts', embeddingDim: 3,
+  })
+  const embOnly = fusedHits.find((h) => h.id === target.id)
+  const literalHit = fusedHits.find((h) => h.id === literalDoc.id)
+  const strengthFactor = 0.6 + 0.4 * (1 / 3)
+  const expectedScore = Math.round((1 - (1 - 0) * (1 - 0.75 * 1)) * strengthFactor * 1000) / 1000
+  check('合法合成向量救回字面未命中并标记 _viaEmbedding/_matchKind',
+    !!embOnly && embOnly._viaEmbedding === true && embOnly._matchKind === '向量'
+    && Math.abs(embOnly._score - expectedScore) < 0.002
+    && !!literalHit && literalHit._viaEmbedding === false && literalHit._matchKind === '字面+向量',
+    JSON.stringify({
+      hits: fusedHits.map((h) => ({ id: h.id, score: h._score, kind: h._matchKind, viaEmbedding: h._viaEmbedding })),
+      expectedScore,
+    }))
+}
+{
+  const sRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t13-skip-'))
+  const mk = (title) => store.writeMemory(sRoot, {
+    layer: 'ltm', kind: 'knowledge', title, body: '无查询词条目的正文', tags: ['跳过'], status: 'active',
+  })
+  const good = mk('跳过好条目')
+  const stale = mk('跳过旧哈希')
+  const modelMiss = mk('跳过错模型')
+  const dimMiss = mk('跳过错维度')
+  const corrupt = mk('跳过坏向量')
+  const db = getDb(sRoot)
+  const rowOf = (id) => db.prepare('SELECT title, body, tags FROM memories WHERE id = ?').get(id)
+  const ins = db.prepare(`INSERT INTO memory_vectors
+    (memory_id, model, dim, content_hash, vector, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+  const ts = '2026-01-01T00:00:00.000Z'
+  ins.run(good.id, 'synthetic-concepts', 3, embedIndex.sourceHash(rowOf(good.id)), embedIndex.encodeVector([1, 0, 0]), ts)
+  ins.run(stale.id, 'synthetic-concepts', 3, 'stale-hash-not-matching', embedIndex.encodeVector([1, 0, 0]), ts)
+  ins.run(modelMiss.id, 'other-model', 3, embedIndex.sourceHash(rowOf(modelMiss.id)), embedIndex.encodeVector([1, 0, 0]), ts)
+  ins.run(dimMiss.id, 'synthetic-concepts', 2, embedIndex.sourceHash(rowOf(dimMiss.id)), embedIndex.encodeVector([1, 0]), ts)
+  ins.run(corrupt.id, 'synthetic-concepts', 3, embedIndex.sourceHash(rowOf(corrupt.id)), Buffer.from([1, 2, 3]), ts)
+  let skipThrew = false
+  let skipHits = []
+  try {
+    skipHits = store.search(sRoot, 'ZZQXNOISE', {
+      layers: ['ltm'], vector: false, minScore: 0.1,
+      embeddingVector: [1, 0, 0], embeddingModel: 'synthetic-concepts', embeddingDim: 3,
+    })
+  } catch { skipThrew = true }
+  check('stale 哈希/模型/dim 不匹配与损坏 BLOB 安全跳过',
+    !skipThrew && skipHits.length === 1 && skipHits[0].id === good.id
+    && skipHits[0]._viaEmbedding === true && skipHits[0]._matchKind === '向量',
+    JSON.stringify({ skipThrew, ids: skipHits.map((h) => h.id), good: good.id }))
+}
+{
+  const dRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t13-fallback-'))
+  const doc = store.writeMemory(dRoot, {
+    layer: 'ltm', kind: 'knowledge', title: '回退条目 T13', body: '回退字面检索正文', tags: ['回退'], status: 'active',
+  })
+  const opts = { layers: ['ltm'], vector: false, minScore: 0 }
+  const base = store.search(dRoot, '回退字面检索', opts)
+  let emptyThrew = false
+  let emptyHits = []
+  try {
+    emptyHits = store.search(dRoot, '回退字面检索', {
+      ...opts, embeddingVector: [1, 0], embeddingModel: 'synthetic-concepts', embeddingDim: 2,
+    })
+  } catch { emptyThrew = true }
+  const db = getDb(dRoot)
+  db.exec('DROP TABLE memory_vectors')
+  let dropThrew = false
+  let dropHits = []
+  try {
+    dropHits = store.search(dRoot, '回退字面检索', {
+      ...opts, embeddingVector: [1, 0], embeddingModel: 'synthetic-concepts', embeddingDim: 2,
+    })
+  } catch { dropThrew = true }
+  const sameCore = (a, b) => a.length === b.length && a.every((h, i) => (
+    h.id === b[i].id && h._score === b[i]._score && h._evidence === b[i]._evidence
+    && h._matchKind === b[i]._matchKind && h._viaVector === b[i]._viaVector
+  ))
+  const project = (h) => ({
+    id: h.id, score: h._score, evidence: h._evidence, kind: h._matchKind,
+    viaVector: h._viaVector, viaEmbedding: h._viaEmbedding,
+  })
+  check('database 异常或空向量表安全回退',
+    base.length === 1 && base[0].id === doc.id
+    && !emptyThrew && sameCore(emptyHits, base) && emptyHits[0]._viaEmbedding === false
+    && !dropThrew && sameCore(dropHits, base) && dropHits[0]._viaEmbedding === false,
+    JSON.stringify({
+      base: base.map(project), emptyThrew, emptyHits: emptyHits.map(project),
+      dropThrew, dropHits: dropHits.map(project),
+    }))
+}
+{
+  const evalPath = fileURLToPath(new URL('./eval-recall.mjs', import.meta.url))
+  const evalRun = spawnSync(process.execPath, [evalPath, '--json'], {
+    encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 120000,
+  })
+  let evalJson = null
+  try { evalJson = JSON.parse(String(evalRun.stdout || '')) } catch {}
+  const baseFalse = evalJson?.baselines?.['vector:false']
+  const baseTrue = evalJson?.baselines?.['vector:true']
+  const baseSyn = evalJson?.baselines?.['embedding:synthetic']
+  const synCold = baseSyn?.cases?.filter((c) => c.category === 'coldStart') || []
+  const litCold = baseFalse?.cases?.filter((c) => c.category === 'coldStart') || []
+  const litColdById = new Map(litCold.map((c) => [c.id, c]))
+  const coldMatches = synCold.length > 0 && synCold.length === litCold.length && synCold.every((c) => {
+    const other = litColdById.get(c.id)
+    return Boolean(other) && other.rank === c.rank && eq(other.topKeys, c.topKeys)
+  })
+  check('eval 基线不变且合成 embedding synonym 提升、冷启动回退一致',
+    evalRun.status === 0 && evalJson?.ok === true
+    && baseFalse?.overall?.recallAt5 === 0.8 && baseFalse?.overall?.mrr === 0.8
+    && baseTrue?.overall?.recallAt5 === 0.84 && baseTrue?.overall?.mrr === 0.8
+    && baseSyn?.synthetic === true && !!baseSyn?.overall && !!baseSyn?.perCategory?.synonym
+    && baseSyn.perCategory.synonym.recallAt5 > baseTrue.perCategory.synonym.recallAt5
+    && baseSyn.perCategory.synonym.recallAt5 > baseFalse.perCategory.synonym.recallAt5
+    && baseSyn.perCategory.synonym.mrr > baseTrue.perCategory.synonym.mrr
+    && baseSyn.perCategory.synonym.mrr > baseFalse.perCategory.synonym.mrr
+    && coldMatches
+    && evalJson?.meta?.syntheticEmbedding?.synthetic === true
+    && evalJson.meta.syntheticEmbedding.model === 'synthetic-concepts'
+    && evalJson.meta.syntheticEmbedding.dim > 0
+    && evalJson.meta.syntheticEmbedding.coldStartFallback?.verified === true,
+    JSON.stringify({
+      status: evalRun.status,
+      stderr: String(evalRun.stderr || '').slice(0, 300),
+      vectorFalse: baseFalse?.overall,
+      vectorTrue: baseTrue?.overall,
+      synSynonym: baseSyn?.perCategory?.synonym,
+      trueSynonym: baseTrue?.perCategory?.synonym,
+      coldMatches,
+      syntheticMeta: evalJson?.meta?.syntheticEmbedding,
     }))
 }
 

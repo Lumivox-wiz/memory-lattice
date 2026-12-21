@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { getDb, closeDb } from '../lib/db.js'
 import * as store from '../lib/store.js'
 import { clearIndexCache, warmIndex, semanticScores } from '../lib/vectors.js'
+import * as embeddings from '../lib/embeddings.js'
+import { indexPendingEmbeddings } from '../lib/embed-index.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE_DIR = path.join(HERE, 'eval-fixtures')
@@ -19,9 +21,62 @@ const MIN_QUERIES = 20
 const MIN_QUERIES_PER_CATEGORY = 3
 // 与 lib/vectors.js 的 MIN_DOCS 对齐：低于该语料规模时语义索引应返回 null。
 const VECTOR_MIN_DOCS = 6
+const SYNTHETIC_MODEL = 'synthetic-concepts'
 
 function loadFixture(name) {
   return JSON.parse(readFileSync(path.join(FIXTURE_DIR, name), 'utf8'))
+}
+
+function loadEmbeddingConcepts() {
+  const fixture = loadFixture('embedding-concepts.json')
+  if (!fixture || fixture.model !== SYNTHETIC_MODEL) {
+    throw new Error(`embedding concepts fixture model must be ${SYNTHETIC_MODEL}`)
+  }
+  if (!Array.isArray(fixture.concepts) || !fixture.concepts.length) {
+    throw new Error('embedding concepts fixture must have a non-empty concepts array')
+  }
+  const seen = new Set()
+  for (const concept of fixture.concepts) {
+    if (!concept || typeof concept.id !== 'string' || !concept.id.trim()) {
+      throw new Error('embedding concept missing id')
+    }
+    if (seen.has(concept.id)) throw new Error(`duplicate embedding concept id: ${concept.id}`)
+    seen.add(concept.id)
+    if (!Array.isArray(concept.phrases) || !concept.phrases.length
+      || concept.phrases.some((p) => typeof p !== 'string' || !p.trim())) {
+      throw new Error(`embedding concept ${concept.id} must have non-empty phrases`)
+    }
+  }
+  return fixture.concepts
+}
+
+function syntheticConceptVector(text, concepts) {
+  const content = String(text || '').toLowerCase()
+  return concepts.map((concept) => (
+    concept.phrases.some((phrase) => content.includes(phrase.toLowerCase())) ? 1 : 0
+  ))
+}
+
+async function createSyntheticEmbeddingService(concepts) {
+  const embedder = {
+    id: 'synthetic-concepts-test',
+    model: SYNTHETIC_MODEL,
+    dim: concepts.length,
+    embed: async (texts) => texts.map((text) => syntheticConceptVector(text, concepts)),
+  }
+  const service = await embeddings.createEmbeddingService(
+    {
+      embeddingEnabled: true,
+      embeddingProvider: 'synthetic',
+      embeddingModel: SYNTHETIC_MODEL,
+      embeddingModelPath: 'synthetic://concepts',
+    },
+    { loadProvider: async () => ({ ok: true, embedder }) },
+  )
+  if (service.status !== 'ready') {
+    throw new Error(`synthetic embedding service not ready: ${service.status}/${service.reason}`)
+  }
+  return service
 }
 
 function round(value, digits = 4) {
@@ -207,10 +262,50 @@ function evaluate(queries, contexts, vector) {
   return summarize(cases, latencies)
 }
 
-function run() {
+async function evaluateSyntheticEmbedding(queries, contexts, { service, model, dim }) {
+  const queryEmbedding = await service.embed(queries.map((q) => q.query))
+  if (!queryEmbedding || queryEmbedding.ok !== true) {
+    throw new Error(`synthetic query embedding failed: ${queryEmbedding?.reason || 'unknown'}`)
+  }
+  const cases = []
+  const latencies = []
+  for (let qi = 0; qi < queries.length; qi++) {
+    const q = queries[qi]
+    const isCold = q.category === 'coldStart'
+    const ctx = isCold ? contexts.coldStart : contexts.main
+    const start = process.hrtime.bigint()
+    const hits = store.search(ctx.root, q.query, {
+      ...SEARCH_OPTS,
+      vector: true,
+      embeddingVector: queryEmbedding.vectors[qi],
+      embeddingModel: model,
+      embeddingDim: dim,
+    })
+    latencies.push(Number(process.hrtime.bigint() - start) / 1e6)
+    const topKeys = hits.slice(0, 5).map((h) => ctx.idToKey.get(h.id) || `#${h.id}`)
+    let rank = 0
+    for (let i = 0; i < topKeys.length; i++) {
+      if (q.expect.includes(topKeys[i])) { rank = i + 1; break }
+    }
+    cases.push({
+      id: q.id,
+      category: q.category,
+      corpus: isCold ? 'coldStart' : 'main',
+      query: q.query,
+      expect: q.expect,
+      rank: rank || null,
+      hit: rank > 0,
+      topKeys,
+    })
+  }
+  return summarize(cases, latencies)
+}
+
+async function run() {
   const jsonMode = process.argv.includes('--json')
   const memoryFixture = loadFixture('memories.json')
   const queryFixture = loadFixture('queries.json')
+  const embeddingConcepts = loadEmbeddingConcepts()
   const memories = memoryFixture.memories || []
   const coldMemories = memoryFixture.coldStartMemories || []
   const queries = queryFixture.queries || []
@@ -244,6 +339,24 @@ function run() {
       'vector:true': { vector: true, ...evaluate(queries, contexts, true) },
     }
 
+    const syntheticService = await createSyntheticEmbeddingService(embeddingConcepts)
+    const syntheticIndex = await indexPendingEmbeddings(root, syntheticService, {
+      batchSize: 16,
+      now: 1700000000000,
+    })
+    if (syntheticIndex.ok !== true) {
+      throw new Error(`synthetic embedding index failed: ${syntheticIndex.reason || syntheticIndex.status}`)
+    }
+    baselines['embedding:synthetic'] = {
+      vector: true,
+      synthetic: true,
+      ...(await evaluateSyntheticEmbedding(queries, contexts, {
+        service: syntheticService,
+        model: SYNTHETIC_MODEL,
+        dim: embeddingConcepts.length,
+      })),
+    }
+
     const coldCasesFalse = baselines['vector:false'].cases.filter((c) => c.category === 'coldStart')
     const coldCasesTrue = baselines['vector:true'].cases.filter((c) => c.category === 'coldStart')
     const coldFalseById = new Map(coldCasesFalse.map((c) => [c.id, c]))
@@ -253,6 +366,13 @@ function run() {
     })
     const coldTrueMetrics = metricBlock(coldCasesTrue)
     const coldFalseMetrics = metricBlock(coldCasesFalse)
+    const syntheticColdCases = baselines['embedding:synthetic'].cases.filter((c) => c.category === 'coldStart')
+    const syntheticColdById = new Map(syntheticColdCases.map((c) => [c.id, c]))
+    const syntheticColdMatchesLiteral = coldCasesFalse.length === syntheticColdCases.length
+      && coldCasesFalse.every((c) => {
+        const other = syntheticColdById.get(c.id)
+        return Boolean(other) && other.rank === c.rank && JSON.stringify(other.topKeys) === JSON.stringify(c.topKeys)
+      })
     const coldStart = {
       corpus: {
         memories: coldMemories.length,
@@ -292,6 +412,19 @@ function run() {
         searchOptions: SEARCH_OPTS,
         defaultBaseline: 'vector:true',
         vectorIndex: { ready: Boolean(index), docCount: index.docCount, vocabSize: index.vocabSize, dim: index.dim },
+        syntheticEmbedding: {
+          synthetic: true,
+          model: SYNTHETIC_MODEL,
+          dim: embeddingConcepts.length,
+          concepts: embeddingConcepts.map((concept) => concept.id),
+          indexed: syntheticIndex.indexed,
+          skipped: syntheticIndex.skipped,
+          total: syntheticIndex.total,
+          coldStartFallback: {
+            verified: coldIndex === null && coldSemantic === null && syntheticColdMatchesLiteral,
+            embeddingMatchesLiteral: syntheticColdMatchesLiteral,
+          },
+        },
       },
       baselines,
       coldStart,
@@ -314,6 +447,7 @@ function run() {
       }
     }
     lines.push(`coldStart: memories=${coldMemories.length} (< minDocs=${VECTOR_MIN_DOCS}) warmIndex=${coldIndex === null ? 'null' : 'ready'} fallbackVerified=${coldStart.fallback.verified} recall@5=${coldTrueMetrics.recallAt5} mrr=${coldTrueMetrics.mrr}`)
+    lines.push(`embedding:synthetic: model=${SYNTHETIC_MODEL} dim=${embeddingConcepts.length} indexed=${syntheticIndex.indexed}/${syntheticIndex.total} coldStartFallback=${syntheticColdMatchesLiteral}`)
     process.stdout.write(`${lines.join('\n')}\n`)
     return result
   } finally {
@@ -325,7 +459,7 @@ function run() {
 }
 
 try {
-  run()
+  await run()
 } catch (err) {
   process.stderr.write(`eval-recall failed: ${err?.stack || err}\n`)
   process.exitCode = 1
