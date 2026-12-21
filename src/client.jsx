@@ -190,6 +190,15 @@ const CSS = `
   transform: rotate(0deg); transition: transform .15s ease, opacity .15s ease; }
 .ml-card-caret.ml-open { transform: rotate(90deg); opacity: 1; color: var(--ml-accent); }
 .ml-card-quick { display: flex; align-items: center; gap: 6px; flex: none; }
+.ml-card-select { display: flex; align-items: center; flex: none; padding-left: 2px; }
+.ml-card-select input { width: 14px; height: 14px; margin: 0; accent-color: var(--ml-accent); cursor: pointer; }
+.ml-review-summary { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); background: var(--ml-surface-subtle); font-size: 12px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
+.ml-review-summary-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; }
+.ml-review-batch { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; min-width: 0; }
+.ml-review-batch > span { font-size: 12px; color: var(--ml-text-2); }
+.ml-review-batch ul { margin: 4px 0 0; padding-left: 18px; }
+.ml-review-batch-fail { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); background: var(--ml-warn-soft); color: var(--ml-warn); font-size: 12px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
+.ml-review-batch-ok { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); background: var(--ml-surface-subtle); color: var(--ml-text-2); font-size: 12px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
 .ml-card-title { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml-kind-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .ml-kind-group { display: flex; flex-direction: column; gap: 8px; }
@@ -961,7 +970,7 @@ function StrengthDistribution({ buckets, total }) {
 }
 
 // ---------- 记忆卡片 ----------
-function MemoryCard({ m, onAct, selectable, onPurge, quickReview = false, detailed = false }) {
+function MemoryCard({ m, onAct, selectable, onPurge, quickReview = false, detailed = false, reviewSelectable = false, selected = false, onToggleSelect }) {
   const { t, lang } = useI18n()
   const [open, setOpen] = useState(false)
   const kindColor = KIND_COLOR[m.kind] || '#6B7280'
@@ -972,6 +981,11 @@ function MemoryCard({ m, onAct, selectable, onPurge, quickReview = false, detail
   return (
     <div className="ml-card" data-layer={m.layer} data-status={m.status} data-open={open ? '1' : '0'}>
       <div className="ml-card-head-row">
+        {reviewSelectable && m.status === 'pending' && (
+          <label className="ml-card-select" title={t('review.selectItemAria', { id: m.id })} onClick={(e) => e.stopPropagation()}>
+            <input type="checkbox" checked={!!selected} onChange={() => onToggleSelect?.(m.id)} aria-label={t('review.selectItemAria', { id: m.id })} />
+          </label>
+        )}
         <button type="button" className="ml-card-head" aria-expanded={open} title={open ? t('card.collapse') : t('card.expand')} onClick={() => setOpen(!open)}>
           <span className="ml-kind-dot" style={{ background: kindColor }} title={t(KIND_LABEL[m.kind] || m.kind)} />
           {detailed ? (
@@ -1073,6 +1087,9 @@ export function App({ t, locale }) {
   const [reviewFilter, setReviewFilter] = useState({ layer: '', kind: '', q: '', source: '', sort: 'updated_desc', range: '' })
   const [qDraft, setQdraft] = useState('')
   const [reviewGroup, setReviewGroup] = useState('kind')
+  const [reviewSelected, setReviewSelected] = useState([])
+  const [reviewBatchBusy, setReviewBatchBusy] = useState(false)
+  const [reviewBatchResult, setReviewBatchResult] = useState(null)
   const [collapsedGroups, setCollapsedGroups] = useState({})
   const [graphData, setGraphData] = useState(null)
   const [graphLoading, setGraphLoading] = useState(false)
@@ -1322,6 +1339,13 @@ export function App({ t, locale }) {
   useEffect(() => { if (tab === 'overview') { loadOverview(); loadPatrol(); loadWorking(); loadSchedule() } }, [tab, loadOverview, loadPatrol, loadWorking, loadSchedule])
   useEffect(() => { if (tab === 'list') loadList() }, [tab, loadList])
   useEffect(() => { if (tab === 'review') loadReview() }, [tab, loadReview])
+  useEffect(() => {
+    const valid = new Set(reviewItems.filter((m) => m.status === 'pending').map((m) => m.id))
+    setReviewSelected((prev) => {
+      const next = prev.filter((id) => valid.has(id))
+      return next.length === prev.length ? prev : next
+    })
+  }, [reviewItems])
   // 记忆列表搜索防抖（与审核页一致）：输入停顿 250ms 才请求
   useEffect(() => {
     if (tab !== 'list') return
@@ -1352,6 +1376,33 @@ export function App({ t, locale }) {
     const actionLabel = tr('action.' + action)
     say(r.ok ? tr('action.done', { id: m.id, status: actionLabel }) : tr('error.opFailed', { error: errText(r.error) }))
     loadList(); loadReview(); loadOverview(); loadRecycle()
+  }
+  const toggleReviewSelect = (id) => setReviewSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])
+  const selectAllReview = () => setReviewSelected(reviewItems.filter((m) => m.status === 'pending').map((m) => m.id))
+  const runBatchAudit = async (action) => {
+    if (reviewBatchBusy) return
+    const ids = reviewItems.filter((m) => m.status === 'pending' && reviewSelected.includes(m.id)).map((m) => m.id)
+    if (!ids.length) return
+    const okConfirm = window.confirm(tr(action === 'approve' ? 'review.batchConfirmApprove' : 'review.batchConfirmReject', { n: formatNumber(ids.length, effectiveLanguage) }))
+    if (!okConfirm) return
+    setReviewBatchBusy(true)
+    setReviewBatchResult(null)
+    const failures = []
+    let ok = 0
+    for (const id of ids) {
+      try {
+        const r = await api('/audit', { method: 'POST', body: { id, action } })
+        if (r?.ok) ok++
+        else failures.push({ id, error: errText(r?.error || tr('error.unknown')) })
+      } catch (e) {
+        failures.push({ id, error: String(e?.message || e) })
+      }
+    }
+    setReviewBatchResult({ action, ok, failed: failures.length, failures })
+    setReviewSelected(failures.map((f) => f.id))
+    setReviewBatchBusy(false)
+    say(tr('review.batchDone', { ok: formatNumber(ok, effectiveLanguage), failed: formatNumber(failures.length, effectiveLanguage) }))
+    loadReview(); loadOverview(); loadList(); loadRecycle()
   }
   const onReinforce = async (m) => {
     const r = await api('/reinforce', { method: 'POST', body: { id: m.id, quality: 5 } })
@@ -1436,6 +1487,48 @@ export function App({ t, locale }) {
   const applyListQuery = () => setFilter((f) => ({ ...f, q: listQDraft.trim() }))
   const reviewFilterActive = !!(reviewFilter.q || reviewFilter.layer || reviewFilter.kind || reviewFilter.source
     || reviewFilter.range || reviewFilter.sort !== 'updated_desc')
+  useEffect(() => {
+    if (tab !== 'review') return
+    const onKey = (e) => {
+      const el = e.target
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && String(e.key).toLowerCase() === 'a') {
+        e.preventDefault()
+        setReviewSelected(reviewItems.filter((m) => m.status === 'pending').map((m) => m.id))
+        return
+      }
+      if (e.key === 'Escape') {
+        if (reviewSelected.length) { setReviewSelected([]); setReviewBatchResult(null) }
+        return
+      }
+      if (mod && e.key === 'Enter') {
+        e.preventDefault()
+        runBatchAudit(e.shiftKey ? 'reject' : 'approve')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [tab, reviewItems, reviewSelected, reviewBatchBusy])
+  const reviewSourceCounts = (() => {
+    const map = {}
+    for (const m of reviewItems) {
+      const s = m.source || 'manual'
+      map[s] = (map[s] || 0) + 1
+    }
+    return map
+  })()
+  const reviewDupGroups = (() => {
+    const map = new Map()
+    for (const m of reviewItems) {
+      const key = String(m.title || '').trim().toLowerCase().replace(/\s+/g, ' ')
+      if (!key) continue
+      const arr = map.get(key) || []
+      arr.push(m)
+      map.set(key, arr)
+    }
+    return [...map.entries()].filter(([, arr]) => arr.length > 1).slice(0, 5)
+  })()
   const clearReview = () => {
     setQdraft('')
     setReviewGroup('kind')
@@ -1784,6 +1877,11 @@ export function App({ t, locale }) {
           <div className="ml-page-head">
             <div className="ml-page-title"><b>{tr('review.title')}</b><span className="ml-page-sub">{tr('review.subtitle')}</span></div>
           </div>
+          <div className="ml-review-summary">
+            <div className="ml-review-summary-head"><b>{tr('review.summaryTitle')}</b><span className="ml-dim">{tr('review.shortcutHint')}</span></div>
+            <div className="ml-dim">{tr('review.summarySources', { sources: Object.entries(reviewSourceCounts).map(([s, n]) => tr('review.sourceCount', { source: tr(SOURCE_LABEL[s] || s), n: formatNumber(n, effectiveLanguage) })).join(' · ') || tr('common.dash') })}</div>
+            <div className="ml-dim"><b>{tr('review.duplicatesTitle')}</b> {reviewDupGroups.length ? reviewDupGroups.map(([title, arr]) => tr('review.duplicatesGroup', { title, n: formatNumber(arr.length, effectiveLanguage) })).join(' · ') : tr('review.duplicatesNone')}</div>
+          </div>
           <div className="ml-filter">
             <input
               placeholder={tr('review.searchPlaceholder')} aria-label={tr('review.searchAria')}
@@ -1821,6 +1919,24 @@ export function App({ t, locale }) {
             {reviewFilterActive && <button type="button" onClick={clearReview}>{tr('common.clearFilters')}</button>}
             <span className="ml-dim">{tr(reviewFilterActive ? 'review.totalPendingFiltered' : 'review.totalPending', { n: formatNumber(reviewTotal, effectiveLanguage) })}</span>
           </div>
+          <div className="ml-review-batch">
+            <span>{tr('review.batchBar')} · {tr('review.selectedCount', { n: formatNumber(reviewSelected.length, effectiveLanguage) })}</span>
+            <button type="button" onClick={selectAllReview} disabled={reviewBatchBusy || !reviewItems.some((m) => m.status === 'pending')} aria-label={tr('review.selectAllAria')}>{tr('review.selectAll')}</button>
+            <button type="button" onClick={() => { setReviewSelected([]); setReviewBatchResult(null) }} disabled={reviewBatchBusy || !reviewSelected.length}>{tr('review.clearSelection')}</button>
+            <button type="button" className="ml-primary" onClick={() => runBatchAudit('approve')} disabled={reviewBatchBusy || !reviewSelected.length}>{reviewBatchBusy ? tr('review.batchBusy') : tr('review.batchApprove', { n: formatNumber(reviewSelected.length, effectiveLanguage) })}</button>
+            <button type="button" className="ml-danger" onClick={() => runBatchAudit('reject')} disabled={reviewBatchBusy || !reviewSelected.length}>{tr('review.batchReject', { n: formatNumber(reviewSelected.length, effectiveLanguage) })}</button>
+          </div>
+          {reviewBatchResult && (
+            <div className={reviewBatchResult.failed ? 'ml-review-batch-fail' : 'ml-review-batch-ok'} role={reviewBatchResult.failed ? 'alert' : 'status'}>
+              <span>{tr('review.batchDone', { ok: formatNumber(reviewBatchResult.ok, effectiveLanguage), failed: formatNumber(reviewBatchResult.failed, effectiveLanguage) })}</span>
+              {reviewBatchResult.failed > 0 && (
+                <>
+                  {' '}<span>{tr('review.batchPartialKeep')}</span>
+                  <ul>{reviewBatchResult.failures.map((f) => <li key={f.id}>{tr('review.batchFailedItem', { id: f.id, error: f.error })}</li>)}</ul>
+                </>
+              )}
+            </div>
+          )}
           {reviewItems.length
             ? (reviewGroup === 'kind'
               ? groupByKind(reviewItems).map(([kind, items]) => {
@@ -1835,7 +1951,7 @@ export function App({ t, locale }) {
                       <b>{tr(KIND_LABEL[kind] || kind)}</b>
                       <span className="ml-kind-count">{tr('review.countPending', { n: formatNumber(items.length, effectiveLanguage) })}{collapsed ? tr('review.collapsedSuffix') : ''}</span>
                     </button>
-                    {!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}
+                    {!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview reviewSelectable selected={reviewSelected.includes(m.id)} onToggleSelect={toggleReviewSelect} />)}
                   </div>
                 )
               })
@@ -1846,7 +1962,7 @@ export function App({ t, locale }) {
                     <b>{tr('review.flatTitle')}</b>
                     <span className="ml-kind-count">{tr('review.countPending', { n: formatNumber(reviewItems.length, effectiveLanguage) })}</span>
                   </div>
-                  {reviewItems.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}
+                  {reviewItems.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview reviewSelectable selected={reviewSelected.includes(m.id)} onToggleSelect={toggleReviewSelect} />)}
                 </div>
               ))
             : (

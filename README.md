@@ -226,6 +226,8 @@ A concise English quick start; the detailed documentation above is in Chinese.
 侧栏底部 🧠 → **审核**。新写的长期记忆都停在这里待审，点「批准」才生效。
 > 不想每次点，可以在宿主设置里把审核模式改成 `none`（免审）—— 代价是你不再逐条把关。
 
+审核中心支持多选批量批准/拒绝（逐条复用 `/audit`、需二次确认、失败逐条报告且失败项保留选中）；顶部提供**待审摘要**（来源统计与同名疑似重复）；快捷键 `Ctrl/Cmd+A` 全选、`Ctrl/Cmd+Enter` 批准所选、`Ctrl/Cmd+Shift+Enter` 拒绝所选、`Esc` 取消选择。默认仍按类别分组。
+
 **③ 看它有没有真的记住**
 
 在对话里问一句跟之前说过的话相关的问题，比如：
@@ -371,8 +373,8 @@ DSH 启动时会补跑关闭期间错过的夜巡、自动备份与人格合成�
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 565 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（262 条）
+npm test               # 567 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（264 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 

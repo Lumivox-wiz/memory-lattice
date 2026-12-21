@@ -2014,7 +2014,7 @@ console.log('\n[20] remaining defect fixes')
     && cardUi.includes("onAct('approve', m)") && cardUi.includes("onAct('reject', m)")
     && cardUi.includes("</button>\n        {showQuick && (")
     && clientSrc.includes('.ml-card-caret.ml-open { transform: rotate(90deg);')
-    && /<MemoryCard key=\{m\.id\} m=\{m\} onAct=\{act\} quickReview \/>/.test(clientSrc),
+    && /<MemoryCard key=\{m\.id\} m=\{m\} onAct=\{act\} quickReview[^/]*\/>/.test(clientSrc),
     cardUi.slice(0, 280))
   const reviewUi2 = clientSrc.slice(clientSrc.indexOf("tab === 'review' &&"), clientSrc.indexOf("tab === 'persona' &&"))
   check('审核分类分组可折叠并显示各组待审数量',
@@ -2022,7 +2022,7 @@ console.log('\n[20] remaining defect fixes')
     && reviewUi2.includes('const collapsed = !!collapsedGroups[kind]')
     && reviewUi2.includes('aria-expanded={!collapsed}')
     && reviewUi2.includes('onClick={() => setCollapsedGroups((prev) => ({ ...prev, [kind]: !prev[kind] }))}')
-    && reviewUi2.includes('{!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}')
+    && reviewUi2.includes('{!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview reviewSelectable')
     && reviewUi2.includes("tr('review.countPending', { n: formatNumber(")
     && reviewUi2.includes("tr('review.collapsedSuffix')")
     && clientSrc.includes('.ml-kind-caret.ml-collapsed { transform: rotate(0deg); }'),
@@ -2134,7 +2134,7 @@ console.log('\n[20] remaining defect fixes')
     && clientSrc.includes('.ml-card[data-open="1"] .ml-card-title { font-weight: 600; }'),
     'list-grid ok')
   check('记忆页详细元信息与共用卡片默认紧凑布局',
-    clientSrc.includes('function MemoryCard({ m, onAct, selectable, onPurge, quickReview = false, detailed = false }) {')
+    clientSrc.includes('function MemoryCard({ m, onAct, selectable, onPurge, quickReview = false, detailed = false, reviewSelectable = false, selected = false, onToggleSelect }) {')
     && clientSrc.includes('const strengthLevel = strength >= 2 ? \'high\' : strength >= 0.6 ? \'mid\' : \'low\'')
     && clientSrc.includes('className="ml-chip ml-chip-kind"') && clientSrc.includes("'ml-chip ml-chip-str ml-str-' + strengthLevel")
     && clientSrc.includes('<div className="ml-card-foot">')
@@ -6275,6 +6275,262 @@ console.log('\n[48] T3.3 sync CLI list/preview/import/conflict/lock')
     for (const r of roots) { try { closeDb(r) } catch {} }
     for (const d of dirs) { try { rmSync(d, { recursive: true, force: true }) } catch {} }
   }
+}
+
+// ============ 49. T2.3 审核批量守卫 ============
+console.log('\n[49] T2.3 batch review guards')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const cardStart = clientSrc.indexOf('function MemoryCard(')
+  const cardEnd = cardStart >= 0 ? clientSrc.indexOf('\nfunction ', cardStart + 1) : -1
+  const cardSlice = cardStart >= 0 && cardEnd > cardStart ? clientSrc.slice(cardStart, cardEnd) : ''
+  const selectCondIdx = cardSlice.indexOf("{reviewSelectable && m.status === 'pending' && (")
+  const labelIdx = cardSlice.indexOf('<label className="ml-card-select"')
+  const cardOk = cardStart >= 0
+    && selectCondIdx >= 0 && labelIdx > selectCondIdx
+    && cardSlice.includes('type="checkbox"')
+    && cardSlice.includes('onToggleSelect?.(m.id)')
+    && (cardSlice.split('className="ml-card-select"').length - 1) === 1
+
+  const stateOk = clientSrc.includes('const [reviewSelected, setReviewSelected] = useState([])')
+    && clientSrc.includes('const [reviewBatchBusy, setReviewBatchBusy] = useState(false)')
+    && clientSrc.includes('const [reviewBatchResult, setReviewBatchResult] = useState(null)')
+
+  const cardPropSnippet = 'reviewSelectable selected={reviewSelected.includes(m.id)} onToggleSelect={toggleReviewSelect}'
+  const bothCardsOk = (clientSrc.split(cardPropSnippet).length - 1) === 2
+
+  const selectFnsOk = clientSrc.includes('const toggleReviewSelect = (id) =>')
+    && clientSrc.includes("const selectAllReview = () => setReviewSelected(reviewItems.filter((m) => m.status === 'pending').map((m) => m.id))")
+
+  const rbStart = clientSrc.indexOf('const runBatchAudit = async (action) => {')
+  const rbEnd = rbStart >= 0 ? clientSrc.indexOf('const onReinforce =', rbStart) : -1
+  const rbSlice = rbStart >= 0 && rbEnd > rbStart ? clientSrc.slice(rbStart, rbEnd) : ''
+  const idsExact = "const ids = reviewItems.filter((m) => m.status === 'pending' && reviewSelected.includes(m.id)).map((m) => m.id)"
+  const idsFilterOk = rbSlice.includes(idsExact)
+  const batchFlowOk = idsFilterOk
+    && rbSlice.includes('if (!ids.length) return')
+    && rbSlice.includes("window.confirm(tr(action === 'approve' ? 'review.batchConfirmApprove' : 'review.batchConfirmReject'")
+    && rbSlice.includes('if (!okConfirm) return')
+    && rbSlice.includes('for (const id of ids) {')
+    && rbSlice.includes("await api('/audit', { method: 'POST', body: { id, action } })")
+    && /failures\.push\(\{\s*id,\s*error:/.test(rbSlice)
+    && rbSlice.includes('setReviewBatchResult({ action, ok, failed: failures.length, failures })')
+    && rbSlice.includes('setReviewSelected(failures.map((f) => f.id))')
+    && rbSlice.includes('loadReview(); loadOverview(); loadList(); loadRecycle()')
+
+  const noBulkRoute = !clientSrc.includes('/audit/batch') && !clientSrc.includes('/audit/bulk')
+  const rbCalls = [...clientSrc.matchAll(/runBatchAudit\(/g)].map((m) => m.index)
+  const keyCallIdx = clientSrc.indexOf("runBatchAudit(e.shiftKey ? 'reject' : 'approve')")
+  const keyStart = keyCallIdx >= 0 ? clientSrc.lastIndexOf('const onKey = (e) => {', keyCallIdx) : -1
+  const keyEnd = keyCallIdx >= 0 ? clientSrc.indexOf("window.addEventListener('keydown', onKey)", keyCallIdx) : -1
+  const keyCallOk = keyCallIdx >= 0 && keyStart >= 0 && keyEnd > keyCallIdx
+  const callSitesOk = rbCalls.length === 3
+    && keyCallOk
+    && clientSrc.includes("onClick={() => runBatchAudit('approve')}")
+    && clientSrc.includes("onClick={() => runBatchAudit('reject')}")
+
+  const busyButtonsOk = /onClick=\{\(\) => runBatchAudit\('approve'\)\} disabled=\{reviewBatchBusy/.test(clientSrc)
+    && /onClick=\{\(\) => runBatchAudit\('reject'\)\} disabled=\{reviewBatchBusy/.test(clientSrc)
+
+  const resultJsxOk = clientSrc.includes("role={reviewBatchResult.failed ? 'alert' : 'status'}")
+    && (clientSrc.includes('review.batchFailuresTitle') || clientSrc.includes('review.batchPartialKeep'))
+    && clientSrc.includes('review.batchFailedItem')
+    && clientSrc.includes('reviewBatchResult.failed > 0')
+    && clientSrc.includes('reviewBatchResult.failures.map((f) =>')
+
+  const staticOk = stateOk && cardOk && bothCardsOk && selectFnsOk && batchFlowOk
+    && noBulkRoute && callSitesOk && busyButtonsOk && resultJsxOk
+
+  const root = mkdtempSync(path.join(tmpdir(), 'ml-review-batch-'))
+  try {
+    const handler = createApi({
+      vaultDir: () => root, sessionToken: 'test-token', getSettings: () => ({}), configKeys: [],
+    })
+    const p1 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '批量审核待审', body: '批量审核待审正文' })
+    const deletedSeed = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '批量审核已删', body: '批量审核已删正文' })
+    const rejectedSeed = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '批量审核已驳回', body: '批量审核已驳回正文' })
+    const db = getDb(root)
+    db.prepare("UPDATE memories SET status = 'deleted', deleted_at = ?, deleted_from_status = 'pending' WHERE id = ?").run(new Date().toISOString(), deletedSeed.id)
+    db.prepare("UPDATE memories SET status = 'rejected' WHERE id = ?").run(rejectedSeed.id)
+    const deletedBefore = store.getOne(root, deletedSeed.id)
+
+    const pendingList = await callApi(handler, '/list?status=pending')
+    const pendingItems = Array.isArray(pendingList.body?.items) ? pendingList.body.items : []
+    const pendingListOk = pendingList.code === 200 && pendingList.body?.ok === true
+      && pendingItems.some((m) => m.id === p1.id)
+      && pendingItems.every((m) => m.status === 'pending')
+      && !pendingItems.some((m) => m.id === deletedSeed.id || m.id === rejectedSeed.id)
+
+    const approve1 = await callApi(handler, '/audit', { method: 'POST', body: { id: p1.id, action: 'approve' } })
+    const p1After = store.getOne(root, p1.id)
+    const approveRejected = await callApi(handler, '/audit', { method: 'POST', body: { id: rejectedSeed.id, action: 'approve' } })
+    const rejectedAfter = store.getOne(root, rejectedSeed.id)
+    const approveAgain = await callApi(handler, '/audit', { method: 'POST', body: { id: p1.id, action: 'approve' } })
+    const p1AfterAgain = store.getOne(root, p1.id)
+
+    const runtimeOk = p1.status === 'pending'
+      && deletedBefore?.status === 'deleted' && deletedBefore?.deleted_from_status === 'pending'
+      && pendingListOk
+      && approve1.code === 200 && approve1.body?.ok === true && p1After?.status === 'active'
+      && approveRejected.code === 400 && approveRejected.body?.ok === false && rejectedAfter?.status === 'rejected'
+      && approveAgain.code === 400 && approveAgain.body?.ok === false && p1AfterAgain?.status === 'active'
+
+    check('T2.3 审核批量：勾选/确认/逐条提交/失败保留选中静态守卫与状态机不绕过',
+      staticOk && runtimeOk,
+      JSON.stringify({
+        stateOk, cardOk, bothCardsOk, selectFnsOk, idsFilterOk, batchFlowOk,
+        noBulkRoute, callSitesOk, busyButtonsOk, resultJsxOk, runtimeOk,
+        pendingList: {
+          code: pendingList.code, ok: pendingList.body?.ok,
+          ids: pendingItems.map((m) => m.id), statuses: pendingItems.map((m) => m.status),
+        },
+        approve: {
+          first: approve1.code, ok1: approve1.body?.ok,
+          rejected: approveRejected.code, rejectedOk: approveRejected.body?.ok,
+          again: approveAgain.code, againOk: approveAgain.body?.ok,
+        },
+        statuses: {
+          p1: p1After?.status, deleted: deletedBefore?.status, deletedFrom: deletedBefore?.deleted_from_status,
+          rejected: rejectedAfter?.status, afterAgain: p1AfterAgain?.status,
+        },
+      }))
+  } finally {
+    try { closeDb(root) } catch {}
+    try { rmSync(root, { recursive: true, force: true }) } catch {}
+  }
+}
+
+// ============ 50. T2.3 审核摘要/疑似重复/快捷键守卫 ============
+console.log('\n[50] T2.3 review summary/duplicates/shortcuts guards')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const i18nSrc = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8')
+
+  const srcStart = clientSrc.indexOf('const reviewSourceCounts = (() => {')
+  const dupStart = clientSrc.indexOf('const reviewDupGroups = (() => {')
+  const clearStart = clientSrc.indexOf('const clearReview = () => {')
+  const sourceSlice = srcStart >= 0 && dupStart > srcStart ? clientSrc.slice(srcStart, dupStart) : ''
+  const dupSlice = dupStart >= 0 && clearStart > dupStart ? clientSrc.slice(dupStart, clearStart) : ''
+  const sourceCountsOk = sourceSlice.length > 0
+    && sourceSlice.includes("const s = m.source || 'manual'")
+    && sourceSlice.includes('map[s] = (map[s] || 0) + 1')
+  const dupGroupsOk = dupSlice.length > 0
+    && dupSlice.includes("String(m.title || '').trim().toLowerCase().replace(/\\s+/g, ' ')")
+    && dupSlice.includes('.filter(([, arr]) => arr.length > 1).slice(0, 5)')
+
+  const reviewStart = clientSrc.indexOf("tab === 'review' &&")
+  const reviewEnd = reviewStart >= 0 ? clientSrc.indexOf("tab === 'persona' &&", reviewStart) : -1
+  const reviewJsx = reviewStart >= 0 && reviewEnd > reviewStart ? clientSrc.slice(reviewStart, reviewEnd) : ''
+  const requiredUsage = [
+    'summaryTitle', 'shortcutHint', 'summarySources', 'sourceCount', 'duplicatesTitle', 'duplicatesNone', 'duplicatesGroup',
+    'batchBar', 'selectedCount', 'selectAll', 'selectAllAria', 'clearSelection', 'batchApprove', 'batchReject', 'batchBusy',
+    'batchDone', 'batchPartialKeep', 'batchFailedItem',
+  ]
+  const usageOk = reviewJsx.length > 0 && requiredUsage.every((k) => reviewJsx.includes("tr('review." + k + "'"))
+
+  const keyStart = clientSrc.indexOf("if (tab !== 'review') return")
+  const keyEnd = keyStart >= 0 ? clientSrc.indexOf('}, [tab, reviewItems, reviewSelected, reviewBatchBusy])', keyStart) : -1
+  const keySlice = keyStart >= 0 && keyEnd > keyStart ? clientSrc.slice(keyStart, keyEnd) : ''
+  const keyIgnoreLine = "if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return"
+  const keyEffectOk = keySlice.length > 0
+    && keySlice.includes(keyIgnoreLine)
+    && keySlice.includes('const mod = e.ctrlKey || e.metaKey')
+    && keySlice.includes("if (mod && String(e.key).toLowerCase() === 'a') {")
+    && keySlice.includes("setReviewSelected(reviewItems.filter((m) => m.status === 'pending').map((m) => m.id))")
+    && keySlice.includes("if (e.key === 'Escape') {")
+    && keySlice.includes('setReviewSelected([])')
+    && keySlice.includes('setReviewBatchResult(null)')
+    && keySlice.includes("if (mod && e.key === 'Enter') {")
+    && keySlice.includes("runBatchAudit(e.shiftKey ? 'reject' : 'approve')")
+    && keySlice.includes("window.addEventListener('keydown', onKey)")
+    && keySlice.includes("return () => window.removeEventListener('keydown', onKey)")
+
+  const cardPropSnippet = 'reviewSelectable selected={reviewSelected.includes(m.id)} onToggleSelect={toggleReviewSelect}'
+  const anchorsOk = clientSrc.includes('const [reviewFilter, setReviewFilter]')
+    && clientSrc.includes('groupByKind(reviewItems)')
+    && clientSrc.includes('review.searchPlaceholder')
+    && clientSrc.includes("const [reviewGroup, setReviewGroup] = useState('kind')")
+    && clientSrc.includes("reviewGroup === 'kind'")
+    && (clientSrc.split(cardPropSnippet).length - 1) === 2
+    && clientSrc.includes("disabled={reviewBatchBusy || !reviewItems.some((m) => m.status === 'pending')}")
+    && (clientSrc.match(/disabled=\{reviewBatchBusy \|\| !reviewSelected\.length\}/g) || []).length === 3
+
+  const cssRule = (sel) => {
+    const s = clientSrc.indexOf(sel + ' {')
+    const e = s >= 0 ? clientSrc.indexOf('\n', s) : -1
+    return s >= 0 && e > s ? clientSrc.slice(s, e) : ''
+  }
+  const cssVars = (rule) => [...rule.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])
+  const cardSelectCss = cssRule('.ml-card-select')
+  const cardSelectInputCss = cssRule('.ml-card-select input')
+  const summaryCss = cssRule('.ml-review-summary')
+  const summaryHeadCss = cssRule('.ml-review-summary-head')
+  const batchCss = cssRule('.ml-review-batch')
+  const failCss = cssRule('.ml-review-batch-fail')
+  const okCss = cssRule('.ml-review-batch-ok')
+  const failVars = cssVars(failCss)
+  const okVars = cssVars(okCss)
+  const summaryVars = cssVars(summaryCss)
+  const cardSelectVars = cssVars(cardSelectInputCss)
+  const cssOk = [cardSelectCss, summaryCss, summaryHeadCss, batchCss, failCss, okCss].every((r) => r.length > 0)
+    && cardSelectInputCss.length > 0 && cardSelectVars.length > 0 && cardSelectVars.every((v) => v.startsWith('--ml-'))
+    && summaryCss.includes('min-width: 0') && summaryCss.includes('overflow-wrap: anywhere')
+    && summaryVars.length > 0 && summaryVars.every((v) => v.startsWith('--ml-'))
+    && summaryHeadCss.includes('flex-wrap: wrap') && summaryHeadCss.includes('min-width: 0')
+    && batchCss.includes('flex-wrap: wrap') && batchCss.includes('min-width: 0')
+    && failCss.includes('min-width: 0') && failCss.includes('overflow-wrap: anywhere')
+    && okCss.includes('min-width: 0') && okCss.includes('overflow-wrap: anywhere')
+    && failVars.length > 0 && failVars.every((v) => v.startsWith('--ml-'))
+    && okVars.length > 0 && okVars.every((v) => v.startsWith('--ml-'))
+  const cfgSecCount = (clientSrc.match(/className="ml-cfg-sec"/g) || []).length
+  const cfgSecOk = cfgSecCount === 5
+
+  const reviewJsxNoComments = reviewJsx
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+  const jsxNoChineseOk = reviewJsx.length > 0 && !/[\u4e00-\u9fff]/.test(reviewJsxNoComments)
+
+  const zhDict = i18n.MESSAGES['zh-CN']
+  const enDict = i18n.MESSAGES.en
+  const placeholderSet = (s) => [...String(s ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+  const reviewKeys = [
+    'batchBar', 'selectedCount', 'selectAll', 'clearSelection', 'batchApprove', 'batchReject',
+    'batchConfirmApprove', 'batchConfirmReject', 'batchBusy', 'batchDone', 'batchFailedItem',
+    'batchFailuresTitle', 'batchPartialKeep', 'selectItemAria', 'selectAllAria',
+    'summaryTitle', 'summarySources', 'sourceCount', 'duplicatesTitle', 'duplicatesNone',
+    'duplicatesGroup', 'shortcutHint',
+  ].map((k) => 'review.' + k)
+  const expectedPlaceholders = {
+    'review.batchDone': 'failed,ok',
+    'review.batchFailedItem': 'error,id',
+    'review.selectedCount': 'n',
+    'review.batchApprove': 'n',
+    'review.batchReject': 'n',
+    'review.batchConfirmApprove': 'n',
+    'review.batchConfirmReject': 'n',
+    'review.selectItemAria': 'id',
+    'review.summarySources': 'sources',
+    'review.sourceCount': 'n,source',
+    'review.duplicatesGroup': 'n,title',
+  }
+  const zhReviewAll = Object.keys(zhDict).filter((k) => k.startsWith('review.')).sort()
+  const enReviewAll = Object.keys(enDict).filter((k) => k.startsWith('review.')).sort()
+  const i18nKeysOk = eq(zhReviewAll, enReviewAll)
+    && reviewKeys.every((k) => zhReviewAll.includes(k) && enReviewAll.includes(k)
+      && typeof zhDict[k] === 'string' && zhDict[k].trim().length > 0
+      && typeof enDict[k] === 'string' && enDict[k].trim().length > 0 && !/[\u4e00-\u9fff]/.test(enDict[k]))
+  const placeholdersOk = reviewKeys.every((k) => placeholderSet(zhDict[k]) === placeholderSet(enDict[k]))
+    && Object.entries(expectedPlaceholders).every(([k, v]) => placeholderSet(zhDict[k]) === v && placeholderSet(enDict[k]) === v)
+  const inSourceTwice = reviewKeys.every((k) => (i18nSrc.match(new RegExp("'" + k.replace(/\./g, '\\.') + "':", 'g')) || []).length === 2)
+
+  check('T2.3 审核摘要/疑似重复/快捷键守卫：来源与同名重复统计、摘要/批量/结果 JSX、键盘 effect、样式与 i18n 完整且审核 JSX 无硬编码中文',
+    sourceCountsOk && dupGroupsOk && usageOk && keyEffectOk && anchorsOk
+    && cssOk && cfgSecOk && jsxNoChineseOk && i18nKeysOk && placeholdersOk && inSourceTwice,
+    JSON.stringify({
+      sourceCountsOk, dupGroupsOk, usageOk, keyEffectOk, anchorsOk, cssOk, cfgSecCount, jsxNoChineseOk,
+      i18nKeysOk, placeholdersOk, inSourceTwice,
+      reviewKeys: reviewKeys.length, zhReview: zhReviewAll.length, enReview: enReviewAll.length,
+    }))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

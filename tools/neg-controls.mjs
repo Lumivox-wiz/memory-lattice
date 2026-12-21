@@ -198,7 +198,7 @@ const cases = [
   { name: '已驳回 STM 也能被晋升复活', file: 'lib/store.js', from: "  if (mem.status !== 'active') return { ok: false, error: '只有生效中的短期记忆可以晋升（已驳回/沉睡记录不能直接复活）' }", to: "  if (false) return { ok: false, error: '只有生效中的短期记忆可以晋升（已驳回/沉睡记录不能直接复活）' }", expect: '被驳回的 STM 不能被手动晋升复活' },
   // G2-1 审核页交互效率
   { name: '审核卡片不再出现折叠态快捷操作', file: 'src/client.jsx', from: "const showQuick = quickReview && !open && m.status === 'pending'", to: 'const showQuick = false', expect: '记忆卡片有展开指示，审核折叠态可快捷通过/驳回' },
-  { name: '审核分类分组无法折叠', file: 'src/client.jsx', from: '{!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}', to: '{items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview />)}', expect: '审核分类分组可折叠并显示各组待审数量' },
+  { name: '审核分类分组无法折叠', file: 'src/client.jsx', from: '{!collapsed && items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview reviewSelectable selected={reviewSelected.includes(m.id)} onToggleSelect={toggleReviewSelect} />)}', to: '{items.map((m) => <MemoryCard key={m.id} m={m} onAct={act} quickReview reviewSelectable selected={reviewSelected.includes(m.id)} onToggleSelect={toggleReviewSelect} />)}', expect: '审核分类分组可折叠并显示各组待审数量' },
   // G2-2 配置页交互优化
   { name: '切换标签绕过配置未保存确认', file: 'src/client.jsx', from: 'onClick={() => switchTab(id)}', to: 'onClick={() => setTab(id)}', expect: '配置页 Dirty State、重置入口与离开确认' },
   { name: '清空记忆库只确认一次', file: 'src/client.jsx', from: "            if (!window.confirm(tr('config.wipeConfirm2'))) return", to: '            if (false) return', expect: '危险操作区独立且清空记忆库需二次确认' },
@@ -213,7 +213,7 @@ const cases = [
   { name: '概览宽屏网格不再双栏回落', file: 'src/client.jsx', from: '@media (max-width: 900px) {\n  .ml-overview-grid { grid-template-columns: 1fr; }', to: '@media (max-width: 90px) {\n  .ml-overview-grid { grid-template-columns: 1fr; }', expect: '概览双栏网格、曲线空态与夜巡/待办层级' },
   // G2-5 记忆页体验
   { name: '展开卡片不再占满整行', file: 'src/client.jsx', from: '.ml-list-grid .ml-card[data-open="1"] { grid-column: 1 / -1;', to: '.ml-list-grid .ml-card[data-open="1"] { grid-column: auto;', expect: '记忆页卡片使用双栏网格且展开占整行' },
-  { name: '共用卡片默认被改成详细布局', file: 'src/client.jsx', from: 'quickReview = false, detailed = false }) {', to: 'quickReview = false, detailed = true }) {', expect: '记忆页详细元信息与共用卡片默认紧凑布局' },
+  { name: '共用卡片默认被改成详细布局', file: 'src/client.jsx', from: 'quickReview = false, detailed = false, reviewSelectable = false', to: 'quickReview = false, detailed = true, reviewSelectable = false', expect: '记忆页详细元信息与共用卡片默认紧凑布局' },
   { name: '分页又退回已截断提示', file: 'src/client.jsx', from: "tr('list.shown'", to: "tr('list.shownLegacy'", expect: '记忆页工具条整合与加载/空态/分页体验' },
   // G2-6 人格页与云图页体验
   { name: '人格时间线选中反馈消失', file: 'src/client.jsx', from: 'const selected = persona.viewing?.id === s.id', to: 'const selected = false', expect: '人格页双栏层级与时间线选中/变化反馈' },
@@ -338,6 +338,10 @@ const cases = [
   { name: 'CLI auto-backup 忽略 --encrypt（明文落盘）', file: 'tools/import-export.mjs', from: "      encrypt: has('encrypt'),", to: '      encrypt: false,', expect: 'T3.3 环境变量口令与定时导出：CLI 忽略口令参数、只读环境变量、明文/加密导出、预览与 auto-backup 加密/缺口令不写盘' },
   // T3.3 同步 CLI 列表/预览/导入/冲突/锁（1 条新增守卫配一条负向控制）
   { name: 'CLI sync-import 跳过确认直接写库', file: 'tools/import-export.mjs', from: "    if (!has('confirm-import')) {", to: '    if (false) {', expect: 'T3.3 同步 CLI：列表只认自家文件与元数据、只读预览、确认导入/幂等跳过、冲突与导入锁、加密预览及静态守卫' },
+  // T2.3 审核批量（1 条新增守卫配一条负向控制）
+  { name: '批量批准不过滤 pending（已删除/非待审也被提交）', file: 'src/client.jsx', from: "const ids = reviewItems.filter((m) => m.status === 'pending' && reviewSelected.includes(m.id)).map((m) => m.id)", to: "const ids = reviewItems.filter((m) => reviewSelected.includes(m.id)).map((m) => m.id)", expect: 'T2.3 审核批量：勾选/确认/逐条提交/失败保留选中静态守卫与状态机不绕过' },
+  // T2.3 审核摘要/疑似重复/快捷键（1 条新增守卫配一条负向控制）
+  { name: '快捷键不再忽略输入控件（输入时触发批量）', file: 'src/client.jsx', from: "if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return", to: 'if (false) return', expect: 'T2.3 审核摘要/疑似重复/快捷键守卫：来源与同名重复统计、摘要/批量/结果 JSX、键盘 effect、样式与 i18n 完整且审核 JSX 无硬编码中文' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
