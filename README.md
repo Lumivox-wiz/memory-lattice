@@ -281,7 +281,7 @@ setx MEMORY_LATTICE_BACKUP_PASSPHRASE "your-long-passphrase"
 创建每日自动备份任务（按实际仓库路径修改）：
 
 ```powershell
-schtasks /Create /TN "Memory Lattice Auto Backup" /SC DAILY /ST 09:00 /TR "node \"F:\Project\Plugin Customization\dsh-memory-lattice\tools\import-export.mjs\" --vault \"%USERPROFILE%\.dsh\memory-lattice\" --sync-dir \"D:\Sync\memory-lattice\" --auto-backup --encrypt --keep 7"
+schtasks /Create /TN "Memory Lattice Auto Backup" /SC DAILY /ST 09:00 /TR "node \"<仓库路径>\tools\import-export.mjs\" --vault \"%USERPROFILE%\.dsh\memory-lattice\" --sync-dir \"D:\Sync\memory-lattice\" --auto-backup --encrypt --keep 7"
 ```
 
 - 任务用当前账户运行以读取环境变量；可用 `schtasks /Run /TN "Memory Lattice Auto Backup"` 手动验证；频率可改为 `/SC HOURLY` 等。
@@ -428,7 +428,7 @@ pwsh -File deploy.ps1 -SkipProfile # 已注册过，只同步文件
 - **审计内容**：每个组合检查横向溢出（`document.scrollWidth` 与溢出元素）和原生控件文字裁切（canvas `measureText` 对比可用内容宽度）。交互断言覆盖：8 页签切换、概览统计卡跳转、审核页全选/Esc/Ctrl+A 多选（不执行批准）、云图放大弹窗打开与 Esc 关闭、配置页 5 个分区且无横向溢出。
 - **输出与退出码**：stdout 打印每语言/主题/宽度摘要、交互通过数与失败明细；报告 `report.json` 与 `screenshots/` 路径。任一失败 exit 1，全通过 exit 0。截图默认 `sample` 模式（overview/graph），失败组合会额外截图（`none` 除外）。不改变 `npm test` 语义与计数。
 - **定时运行（可选）**：Windows 上可在任务计划程序夜间手动/定时运行 `npm run e2e`，例如（按实际仓库路径修改）：
-  `schtasks /Create /TN "Memory Lattice E2E" /SC WEEKLY /D SUN /ST 03:00 /TR "cmd /c cd /d F:\Project\Plugin Customization\dsh-memory-lattice && npm run e2e"`
+  `schtasks /Create /TN "Memory Lattice E2E" /SC WEEKLY /D SUN /ST 03:00 /TR "cmd /c cd /d <仓库路径> && npm run e2e"`
   不接入 Linux CI，也不把真实宿主 CDP 塞进 CI。
 
 ## 目录结构

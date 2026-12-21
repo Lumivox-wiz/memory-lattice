@@ -26,7 +26,7 @@ const cases = [
   { name: '退役的 audit-mode 影子接口被放回', file: 'lib/api.js', from: "      return json(res, 404, { ok: false, error: 'unknown route: ' + route })", to: "      if (route === '/config/audit-mode' && method === 'POST') { const b = await readBody(req); return json(res, 200, { ok: true, echo: b }) }\n      return json(res, 404, { ok: false, error: 'unknown route: ' + route })", expect: '影子接口已移除' },
   // 第三轮（加密备份 / 增量对齐 / 条数上限）
   { name: '加密退化成明文', file: 'lib/backup.js', from: '  const cipher = createCipheriv(ALG, keyFrom(pass, salt), iv)', to: "  return JSON.stringify(payload) // mutated: 不加密\n  const cipher = createCipheriv(ALG, keyFrom(pass, salt), iv)", expect: '密文里不含明文正文' },
-  { name: '增量不同步删除', file: 'lib/importer.js', from: "  for (const d of (mode !== 'new' && sameSource) ? parsed.deletions : []) {", to: '  for (const d of []) {', expect: '对端删除被同步' },
+  { name: '增量不同步删除', file: 'lib/importer.js', from: `  // 删除清单仅同源且非 new 模式生效（异源 id 无意义，忽略并提示）\n  out.deleted = 0\n  for (const d of (mode !== 'new' && sameSource) ? parsed.deletions : []) {`, to: `  // 删除清单仅同源且非 new 模式生效（异源 id 无意义，忽略并提示）\n  out.deleted = 0\n  for (const d of []) {`, expect: 'T3.2b 冲突清单与删除冲突守卫' },
   { name: '条数淘汰顺序反过来（先删常用的）', file: 'lib/retention.js', from: 'ORDER BY hits ASC, strength ASC, datetime(updated_at) ASC', to: 'ORDER BY hits DESC, strength ASC, datetime(updated_at) ASC', expect: '优先淘汰 0 命中的最弱项' },
   { name: '增量比较退回裸字符串（时间格式不归一）', file: 'lib/backup.js', from: 'WHERE (datetime(updated_at) >= datetime(?)) OR (deleted_at IS NOT NULL AND datetime(deleted_at) >= datetime(?))', to: 'WHERE (updated_at >= ?) OR (deleted_at IS NOT NULL AND deleted_at >= ?)', expect: 'ISO 时间戳行' },
   // 交付件（开源元数据）
@@ -60,7 +60,7 @@ const cases = [
   { name: '/export 又推进备份水位（下载失败会漏备份）', file: 'lib/api.js', from: '        const { payload, stats } = buildPayload(root, { since: q.get(\'since\') || \'\' })\n        return json(res, 200, { ok: true, ...payload, stats })', to: '        const { payload, stats } = buildPayload(root, { since: q.get(\'since\') || \'\' })\n        writeWatermark(root, stats.watermark)\n        return json(res, 200, { ok: true, ...payload, stats })', expect: '/export 是纯读：不推进自动备份水位' },
   // 0.2.14 一致性与兼容性（评审问题 4/5/6/7）
   { name: '/about 变量遮蔽回到暂时性死区', file: 'lib/api.js', from: "        const query = q.get('q') || ''\n        const limit = Number(q.get('limit')) || 5\n        if (!query.trim()) return json(res, 400, { ok: false, error: '缺少查询词' })\n        return json(res, 200, maskDeep({ ok: true, items: about(root, query, { limit }) }))", to: "        const q = q.get('q') || ''\n        if (!q.trim()) return json(res, 400, { ok: false, error: '缺少查询词' })\n        return json(res, 200, { ok: true, items: about(root, q, { limit: 5 }) })", expect: '/about 不再因变量遮蔽触发暂时性死区' },
-  { name: 'node 引擎下限退回 >=22（node:sqlite 不兼容）', file: 'package.json', from: '"node": ">=22.13.0"', to: '"node": ">=22"', expect: 'node 引擎下限覆盖 node:sqlite 稳定版（>=22.13.0）' },
+  { name: 'node 引擎下限退回 >=22（node:sqlite 不兼容）', file: 'package.json', from: `  "engines": {\n    "node": ">=22.13.0",`, to: `  "engines": {\n    "node": ">=22",`, expect: 'node 引擎下限覆盖 node:sqlite 稳定版（>=22.13.0）' },
   { name: '备份计时退回每次启动清零', file: 'index.js', from: '    let lastAutoBackupAt = readBackupStamp()', to: '    let lastAutoBackupAt = 0', expect: '自动备份计时从库里读回（重启不重置）' },
   { name: '备份失败也推进计时（失败分支被去掉）', file: 'index.js', from: '        if (!r.ok) {\n          const why = r.skipped === \'passphrase-missing\'', to: '        if (false) {\n          const why = r.skipped === \'passphrase-missing\'', expect: '自动备份仅在成功后推进计时' },
   { name: '自动召回退回全局单例（跨会话串味）', file: 'index.js', from: '    const st = stateFor(resolveSid(sid))', to: "    const st = stateFor('default')", expect: '自动召回状态按会话隔离（Map + sid，非全局单例）' },
@@ -105,7 +105,7 @@ const cases = [
   { name: 'section 插值又打开（记忆含 {{}} 炸组装）', file: 'index.js', from: '        interpolate: false,', to: '        interpolate: true,', expect: 'section 关闭 {{变量}} 插值' },
   { name: 'API 路由又走宿主 auth（桌面壳代理被挡）', file: 'index.js', from: "          auth: 'anonymous',", to: "          auth: 'required',", expect: 'API 路由显式 anonymous' },
   { name: '0.3 事件角色又按 role 猜（用户误标助手）', file: 'lib/capture.js', from: "if (type === 'user/message' || (type === 'message' && data?.role === 'user')) pushMessage(data, '用户')", to: "if (type === 'user/message' || (type === 'message' && data?.role === 'user')) pushMessage(data)", expect: 'DSH 0.3 事件形状角色不误标' },
-  { name: 'engines 又收窄到 <0.3.0-0（0.3 拒绝加载）', file: 'package.json', from: '"dsh": ">=0.1.5-alpha.2 <0.4.0-0"', to: '"dsh": ">=0.1.5-alpha.2 <0.3.0-0"', expect: 'engines.dsh 同时覆盖 0.2 与 0.3' },
+  { name: 'engines 又收窄到 <0.3.0-0（0.3 拒绝加载）', file: 'package.json', from: `  "engines": {\n    "node": ">=22.13.0",\n    "dsh": ">=0.1.5-alpha.2 <0.4.0-0"`, to: `  "engines": {\n    "node": ">=22.13.0",\n    "dsh": ">=0.1.5-alpha.2 <0.3.0-0"`, expect: 'engines.dsh 同时覆盖 0.2 与 0.3' },
   // 0.2.18 缺陷修复
   { name: 'SM-2 ease 公式符号又写反', file: 'lib/ebbinghaus.js', from: 'ease = clamp(ease + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)), 1.3, 2.8)', to: 'ease = clamp(ease + (0.1 - (5 - q) * 0.08 + (5 - q) * (5 - q) * 0.02), 1.3, 2.8)', expect: 'SM-2 q=3 时 ease 下降' },
   { name: 'STM 过期又按本地时区解析空格 UTC', file: 'lib/ebbinghaus.js', from: 'const created = parseDbTime(mem.created_at, now)', to: "const created = Date.parse(mem.created_at || '') || now", expect: 'STM 47 小时（空格 UTC）仍保持' },
@@ -125,7 +125,7 @@ const cases = [
   { name: '矛盾检测又只看正文', file: 'lib/patrol.js', from: 'const aNeg = NEG.test(`${a.r.title}\\n${a.r.body}`), bNeg = NEG.test(`${b.r.title}\\n${b.r.body}`)', to: 'const aNeg = NEG.test(a.r.body), bNeg = NEG.test(b.r.body)', expect: '矛盾检测把标题里的否定词算进去' },
   { name: 'db.js 又放回第二份状态机', file: 'lib/db.js', from: 'export function initialStatus', to: 'export const STATUS_TRANSITIONS = {}\nexport function initialStatus', expect: 'STATUS_TRANSITIONS 只保留 store 一份真源' },
   { name: 'normalizePayload 早退字段又缺失', file: 'lib/importer.js', from: "    working: [], personaExclusions: [], config: {}, libraryId: '', issues: [], truncated: false,", to: '    issues: [], truncated: false,', expect: 'normalizePayload 失败结果仍带全部字段' },
-  { name: 'recordHits 又不推进 updated_at', file: 'lib/store.js', from: `"UPDATE memories SET hits = hits + 1, updated_at = datetime('now') WHERE id = ?"`, to: "'UPDATE memories SET hits = hits + 1 WHERE id = ?'", expect: '命中数变化会进入增量备份' },
+  { name: 'recordHits 又不推进 updated_at', file: 'lib/store.js', from: `const upd = db.prepare("UPDATE memories SET hits = hits + 1, updated_at = datetime('now') WHERE id = ?")`, to: `const upd = db.prepare('UPDATE memories SET hits = hits + 1 WHERE id = ?')`, expect: '命中数变化会进入增量备份' },
   { name: '衰减写回又不推进 updated_at', file: 'lib/store.js', from: "db.prepare('UPDATE memories SET strength = ?, last_decay_at = ?, updated_at = ? WHERE id = ?').run(r.write.strength, r.write.last_decay_at, r.write.updated_at, mem.id)", to: "db.prepare('UPDATE memories SET strength = ?, last_decay_at = ? WHERE id = ?').run(r.write.strength, r.write.last_decay_at, mem.id)", expect: '衰减写回会进入增量备份' },
   { name: '捕获游标又按 80 字符截断', file: 'lib/capture.js', from: "  return `capture_cursor:${createHash('sha256').update(String(sessionId)).digest('hex').slice(0, 32)}`", to: '  return `capture_cursor:${String(sessionId).slice(0, 80)}`', expect: '捕获游标键不因 80 字符截断碰撞' },
   { name: '游标过期清理被去掉', file: 'index.js', from: "try { pruneCaptureCursors(vaultDir()) } catch { /* 游标清理失败无妨 */ }", to: "try { } catch { /* 游标清理失败无妨 */ }", expect: '捕获游标清理接入定时任务' },
@@ -291,7 +291,7 @@ const cases = [
   { name: '人格非法间隔回退失效（未到间隔也触发）', file: 'lib/scheduler.js', from: 'const hours = intervalHoursOf(c.personaIntervalHours)', to: 'const hours = Number.isFinite(Number(c.personaIntervalHours)) && Number(c.personaIntervalHours) > 0 ? Number(c.personaIntervalHours) : 1', expect: '人格间隔判断' },
   // T4.1b index.js 调度接线与启动补跑（3 条新增守卫各配一条负向控制）
   { name: '备份定时器改回空回调（不再复用 runBackupTick）', file: 'index.js', from: 'const backupTimer = setInterval(() => runBackupTick(), 10 * 60_000)', to: 'const backupTimer = setInterval(() => {}, 10 * 60_000)', expect: '调度接线：index.js 复用 scheduler' },
-  { name: '人格上次合成时间退回裸 Date.parse（时区失真）', file: 'index.js', from: 'parseDbTime(row.created_at)', to: 'Date.parse(row.created_at)', expect: '人格调度：读取 persona_snapshots.created_at' },
+  { name: '人格上次合成时间退回裸 Date.parse（时区失真）', file: 'index.js', from: 'return row?.created_at ? Math.max(0, parseDbTime(row.created_at)) : 0', to: 'return row?.created_at ? Math.max(0, Date.parse(row.created_at)) : 0', expect: '人格调度：读取 persona_snapshots.created_at' },
   { name: '启动补跑定时器不被清理', file: 'index.js', from: 'clearTimeout(startupTimer)', to: 'void startupTimer', expect: '启动补跑：unref + 清理 + stopped' },
   // T5.1 备份警告 / 恢复演练 / 失败安全（3 条新增守卫各配一条负向控制）
   { name: '明文自动备份警告判定被写死为 false（警告块永不显示）', file: 'src/client.jsx', from: "  const autoPlainWarn = (auto && auto.enabled && auto.encrypt === false) || (cfg?.settings?.backupAuto === true && cfg?.settings?.backupEncrypt !== true)", to: '  const autoPlainWarn = false', expect: 'T5.1 备份警告：明文自动备份警告块、判定条件、i18n 占位符与加密引导齐全且无硬编码中文' },
@@ -402,8 +402,14 @@ for (const c of cases) {
   let out = ''
   try {
     const src = readFileSync(p, 'utf8')
-    if (!src.includes(c.from)) {
+    const occurrences = src.split(c.from).length - 1
+    if (occurrences === 0) {
       console.log(`  ?? 变异点没找到：${c.name}`)
+      bad++
+      continue
+    }
+    if (occurrences > 1) {
+      console.log(`  ?? 变异点不唯一（出现 ${occurrences} 次）：${c.name}`)
       bad++
       continue
     }

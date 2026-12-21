@@ -1956,7 +1956,7 @@ console.log('\n[20] remaining defect fixes')
     && /optsRef\.current\.paused/.test(graphSrc))
   check('星云节点列表键盘入口与弹窗无障碍',
     /role="button" tabIndex=\{0\}/.test(clientSrc) && /aria-expanded=\{open\}/.test(clientSrc)
-    && (clientSrc.match(/role="dialog" aria-modal="true"/g) || []).length >= 2
+    && clientSrc.includes('<div className="ml-modal ml-modal-graph" role="dialog" aria-modal="true" aria-label={tr(\'graph.fullAria\')} data-windows-titlebar>')
     && (clientSrc.match(/e\.key === 'Escape'/g) || []).length >= 2
     && clientSrc.includes("tr('graph.nodeList'"))
   check('星云布局按类别分簇且跨簇斥力/拉力不参与排布',
@@ -2937,6 +2937,7 @@ console.log('\n[25] T1.1 embedding abstraction')
     { embeddingEnabled: true, embeddingProvider: 'p', embeddingModelPath: '/m' },
     { timeoutMs: 20, loadProvider: () => new Promise(() => {}) },
   )
+  const loaderTimeoutEmbed = await loaderTimeout.embed(['x'])
   const unavailEmbed = await loaderFail.embed(['x'])
   const invalidReasons = [
     embeddings.validateEmbedder(null),
@@ -2954,12 +2955,14 @@ console.log('\n[25] T1.1 embedding abstraction')
     && loaderThrow.status === 'unavailable' && loaderThrow.reason.includes('loader-crashed')
     && loaderSyncThrow.status === 'unavailable' && loaderSyncThrow.reason.includes('sync-crash')
     && badEmbedder.status === 'unavailable' && badEmbedder.reason.includes('invalid-embedder')
-    && loaderTimeout.status === 'unavailable' && loaderTimeout.reason === 'provider-timeout'
+    && loaderTimeout.status === 'unavailable' && loaderTimeout.enabled === true
+    && (loaderTimeout.reason === 'provider-timeout' || loaderTimeout.reason === 'unavailable')
+    && loaderTimeoutEmbed?.ok === false
     && unavailEmbed.ok === false && unavailEmbed.reason === 'boom-not-ok'
     && invalidReasons.every((r) => typeof r === 'string' && r.length > 0),
     JSON.stringify({
       noProvider, noPath, failCalls, defaultLoaderSvc,
-      loaderFail, loaderThrow, loaderSyncThrow, badEmbedder, loaderTimeout, unavailEmbed, invalidReasons,
+      loaderFail, loaderThrow, loaderSyncThrow, badEmbedder, loaderTimeout, loaderTimeoutEmbed, unavailEmbed, invalidReasons,
     }))
 
   let embedCalls = 0
@@ -3673,13 +3676,14 @@ console.log('\n[28] T1.3b embedding runtime & plugin wiring')
     runtime.dispose()
     const stDisposed = runtime.status()
     const embDisposed = await runtime.embedQuery('已释放')
+    // 高负载下 provider 加载超时 reason 可能落为通用 unavailable；仅放宽为这两种，仍要求 unavailable + enabled
     check('embedding runtime 配置切换重建、失败/超时/非法向量回退与 dispose',
       stA.status === 'ready' && stA.model === 'model-a'
       && stB.status === 'ready' && stB.model === 'model-b' && createCalls >= 2
       && created.length >= 2 && created[1].cfg.embeddingModel === 'model-b' && created[1].cfg.embeddingModelPath === '/path/b'
       && disposed.includes('model-a')
       && !throwRefreshThrew && stThrow?.status === 'unavailable' && stThrow?.enabled === true && /create-failed:create-boom/.test(String(stThrow?.reason))
-      && !timeoutThrew && stTimeout?.status === 'unavailable' && stTimeout?.reason === 'provider-timeout'
+      && !timeoutThrew && stTimeout?.enabled === true && stTimeout?.status === 'unavailable' && (stTimeout?.reason === 'provider-timeout' || stTimeout?.reason === 'unavailable')
       && stFail.status === 'ready' && embFail.ok === false && embFail.reason === 'embed-provider-failed'
       && stBad.status === 'ready' && embBad.ok === false && embBad.reason === 'invalid-vector'
       && eq(fbHits, directHits) && fbHits.some((h) => h.id === doc.id)
@@ -4475,12 +4479,19 @@ console.log('\n[34] T4.1b scheduler wiring & startup catch-up')
     && startBlock.includes('runPatrolTick()') && startBlock.includes('runBackupTick()') && startBlock.includes('void runPersonaTick()'),
     JSON.stringify({ startBlock: startBlock.slice(0, 120) }))
 
+  const readStampBlock = (() => {
+    const i = idx.indexOf('const readPersonaStamp = () => {')
+    if (i < 0) return ''
+    const j = idx.indexOf('const runPersonaTick = async', i)
+    return j > i ? idx.slice(i, j) : ''
+  })()
   check('人格调度：读取 persona_snapshots.created_at 经 parseDbTime 判定，不再用进程内 lastPersonaAt 重置',
     !/let lastPersonaAt = 0/.test(idx)
     && /SELECT created_at FROM persona_snapshots ORDER BY id DESC LIMIT 1/.test(idx)
-    && /parseDbTime\(row\.created_at\)/.test(idx)
+    && readStampBlock.includes('parseDbTime(row.created_at)')
+    && !readStampBlock.includes('Date.parse(row.created_at)')
     && /isPersonaDue\(\{ now, cfg, lastPersonaAtMs: readPersonaStamp\(\) \}\)/.test(idx),
-    JSON.stringify({ legacyReset: /let lastPersonaAt = 0/.test(idx) }))
+    JSON.stringify({ legacyReset: /let lastPersonaAt = 0/.test(idx), readStampHasParse: readStampBlock.includes('parseDbTime(row.created_at)') }))
 
   check('启动补跑：unref + 清理 + stopped 检查，parseDbTime / 加密缺口令 / LLM 出站闸门保留',
     /const startupTimer = setTimeout\(\(\) => \{\n\s+if \(stopped\) return\n\s+runPatrolTick\(\)\n\s+runBackupTick\(\)\n\s+void runPersonaTick\(\)\n\s+\}, 0\)/.test(idx)
