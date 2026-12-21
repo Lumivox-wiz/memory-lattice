@@ -268,6 +268,18 @@ const cases = [
   { name: '默认 loader 非 local 分支失效（cloud 也走本地适配器）', file: 'lib/embeddings.js', from: "if (cfg.provider !== 'local') return { ok: false, reason: 'provider-not-installed' }", to: "if (false) return { ok: false, reason: 'provider-not-installed' }", expect: '默认 loader 仅 provider=local 走本地适配器、非 local 保持 provider-not-installed' },
   { name: 'runtime 本地适配器缺路径原因丢失（回退状态不明确）', file: 'lib/embedding-runtime.js', from: "const rawReason = typeof svc.reason === 'string' ? svc.reason : ''", to: "const rawReason = ''", expect: 'embedding runtime 在本地适配器缺路径时安全回退且不抛' },
   { name: 'runtime 创建/查询超时不再分离（默认查询超时退化）', file: 'lib/embedding-runtime.js', from: ': (hasExplicitTimeout ? baseTimeoutMs : 60000)', to: ': baseTimeoutMs', expect: 'embedding runtime 创建/查询超时分离且显式 timeoutMs 兼容' },
+  // T1.5a Embedding 状态/检测/重建 API 与接线（第 30 节 5 条守卫各配一条负向控制）
+  { name: 'embedding status 返回丢掉 ok:true 标记', file: 'lib/api.js', from: '          const r = await deps.embeddingStatus()\n          return json(res, 200, { ok: true, ...r })', to: '          const r = await deps.embeddingStatus()\n          return json(res, 200, { ok: false, ...r })', expect: '依赖齐全时调用并合并' },
+  { name: 'embedding 无依赖时不再返回 501', file: 'lib/api.js', from: "          return json(res, 501, { ok: false, error: 'embedding status unavailable' })", to: '          return json(res, 200, { ok: true })', expect: '无依赖时返回 501' },
+  { name: 'embedding 依赖抛错时泄露异常信息', file: 'lib/api.js', from: "        } catch {\n          return json(res, 500, { ok: false, error: 'embedding status failed' })\n        }", to: '        } catch (e) {\n          throw e\n        }', expect: '依赖抛错时不崩溃且返回安全错误' },
+  { name: 'embedding rebuild 读取客户端 body/path', file: 'lib/api.js', from: '          const r = await deps.embeddingRebuild()', to: '          const body = await readBody(req)\n          const r = await deps.embeddingRebuild(body)', expect: '忽略客户端 body/path' },
+  { name: 'embedding status 暴露非统计字段（index 原样返回）', file: 'index.js', from: '            index: { total: index.total, indexed: index.indexed, pending: index.pending, stale: index.stale },', to: '            index,', expect: 'getEmbeddingIndexStats 与 embeddingStatus/test/rebuild' },
+  // T1.5b 前端 Embedding 守卫（第 31 节 5 条守卫各配一条负向控制）
+  { name: 'ConfigForm 丢掉 embeddingModelPath 映射（配置无法回填）', file: 'src/client.jsx', from: "embeddingModelPath: s.embeddingModelPath || '',", to: "embeddingModelPath: '',", expect: 'ConfigForm embedding 四字段接线' },
+  { name: '英文字典丢掉 embedding.statusTitle 键', file: 'src/i18n.js', from: "'embedding.statusTitle': 'Embedding status',", to: "'embedding.statusTitleX': 'Embedding status',", expect: 'embedding 中英字典键集与占位符一致' },
+  { name: '测试完成后不再刷新 embedding 状态', file: 'src/client.jsx', from: "      await loadEmbeddingStatus()\n    } catch (e) {\n      if (embeddingMountedRef.current) setTestErr(tr('embedding.testError', { error: resolveEmbeddingError(e?.message || e) }))", to: "      void 0\n    } catch (e) {\n      if (embeddingMountedRef.current) setTestErr(tr('embedding.testError', { error: resolveEmbeddingError(e?.message || e) }))", expect: 'embedding 状态/错误/加载态齐全' },
+  { name: 'model-files-missing reason 映射错位（原因本地化失真）', file: 'src/client.jsx', from: "'model-files-missing': 'embedding.reason.model-files-missing',", to: "'model-files-missing': 'embedding.reason.model-path-missing',", expect: 'embedding 原因本地化覆盖状态与已知 reason' },
+  { name: '检测按钮去掉禁用防重复', file: 'src/client.jsx', from: 'disabled={testBusy}', to: 'disabled={false}', expect: 'embedding 按钮禁用防重复' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

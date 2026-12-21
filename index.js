@@ -39,6 +39,7 @@ import { warmIndex } from './lib/vectors.js'
 import { runAutoBackup, readLastAutoBackupAt, BACKUP_PASS_ENV } from './lib/backup.js'
 import { parseDbTime } from './lib/time.js'
 import { createEmbeddingRuntime } from './lib/embedding-runtime.js'
+import { getEmbeddingIndexStats } from './lib/embed-index.js'
 
 // webServer 实例 → { handler }。热重载会重新跑 apply，但 webServer 上的 prefix 路由
 // 不会随 fiber 卸载（同一对象、同一条路径再注册就报 duplicate）。所以路由只装一次，
@@ -1039,6 +1040,44 @@ export function apply(ctx, config) {
     const handler = createApi({
         vaultDir,
         searchWithEmbedding: (rootArg, queryArg, opts) => embeddingRuntime.search(queryArg, { ...(opts || {}), root: rootArg }),
+        embeddingStatus: async () => {
+          const st = await embeddingRuntime.refresh()
+          let index = { total: 0, indexed: 0, pending: 0, stale: 0 }
+          if (st && st.status === 'ready') {
+            try { index = getEmbeddingIndexStats(vaultDir(), { model: st.model, dim: st.dim }) } catch { /* 统计失败回落零值 */ }
+          }
+          return {
+            enabled: !!st?.enabled,
+            status: st?.status || 'disabled',
+            reason: st?.reason || '',
+            model: st?.model || '',
+            dim: st?.dim || 0,
+            index: { total: index.total, indexed: index.indexed, pending: index.pending, stale: index.stale },
+          }
+        },
+        embeddingTest: async () => {
+          const st = await embeddingRuntime.refresh()
+          if (!st || st.status !== 'ready') {
+            return { ok: false, status: st?.status || 'unavailable', reason: st?.reason || 'unavailable', model: st?.model || '', dim: st?.dim || 0, vectorDim: 0 }
+          }
+          const r = await embeddingRuntime.embedQuery('embedding status test')
+          return {
+            ok: r.ok === true,
+            status: r.ok === true ? 'ready' : (st.status || 'unavailable'),
+            reason: r.ok === true ? '' : (r.reason || 'embed-failed'),
+            model: st.model || r.model || '',
+            dim: st.dim || r.dim || 0,
+            vectorDim: r.ok === true && Array.isArray(r.vector) ? r.vector.length : 0,
+          }
+        },
+        embeddingRebuild: async () => {
+          const st = await embeddingRuntime.refresh()
+          if (!st || st.status !== 'ready') {
+            return { ok: false, status: st?.status || 'unavailable', reason: st?.reason || 'unavailable', indexed: 0, skipped: 0, removed: 0, pending: 0, total: 0, model: st?.model || '', dim: st?.dim || 0 }
+          }
+          const r = await embeddingRuntime.ensureIndex({ limit: 0, batchSize: 16 })
+          return { ...r, status: st.status }
+        },
         sessionToken: API_SESSION_TOKEN,
         version: versionRef,
         getSettings: settings.get,

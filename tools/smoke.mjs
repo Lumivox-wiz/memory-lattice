@@ -4091,6 +4091,220 @@ console.log('\n[29] T1.4 optional local embedding adapter')
   }
 }
 
+// ============ 30. T1.5a Embedding 状态/检测/重建 API 与接线 ============
+console.log('\n[30] T1.5a embedding status/test/rebuild API & wiring')
+{
+  const apiRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t15a-api-'))
+  try {
+    const calls = { status: 0, test: 0, rebuild: 0 }
+    const fakeStatus = { enabled: true, status: 'ready', reason: '', model: 'fake-model', dim: 4, index: { total: 3, indexed: 2, pending: 1, stale: 0 } }
+    const fakeTest = { ok: true, status: 'ready', reason: '', model: 'fake-model', dim: 4, vectorDim: 4 }
+    const fakeRebuild = { ok: true, status: 'ready', indexed: 2, skipped: 1, removed: 0, pending: 0, total: 3, model: 'fake-model', dim: 4 }
+    const handler = createApi({
+      vaultDir: () => apiRoot,
+      sessionToken: 'test-token',
+      getSettings: () => ({}),
+      embeddingStatus: async () => { calls.status++; return fakeStatus },
+      embeddingTest: async () => { calls.test++; return fakeTest },
+      embeddingRebuild: async () => { calls.rebuild++; return fakeRebuild },
+    })
+    const stRes = await callApi(handler, '/embedding/status')
+    const testRes = await callApi(handler, '/embedding/test', { method: 'POST', body: {} })
+    const rebuildRes = await callApi(handler, '/embedding/rebuild', { method: 'POST', body: {} })
+    check('API embedding status/test/rebuild 依赖齐全时调用并合并 ok:true 字段',
+      stRes.code === 200 && stRes.body?.ok === true && eq(stRes.body?.index, fakeStatus.index)
+      && stRes.body?.enabled === true && stRes.body?.status === 'ready' && stRes.body?.model === 'fake-model' && stRes.body?.dim === 4
+      && !Object.prototype.hasOwnProperty.call(stRes.body || {}, 'modelPath')
+      && testRes.code === 200 && testRes.body?.ok === true && testRes.body?.status === 'ready' && testRes.body?.vectorDim === 4
+      && rebuildRes.code === 200 && rebuildRes.body?.ok === true && rebuildRes.body?.status === 'ready' && rebuildRes.body?.indexed === 2 && rebuildRes.body?.skipped === 1
+      && eq(calls, { status: 1, test: 1, rebuild: 1 }),
+      JSON.stringify({ st: { code: stRes.code, body: stRes.body }, test: { code: testRes.code, body: testRes.body }, rebuild: { code: rebuildRes.code, body: rebuildRes.body }, calls }))
+
+    const bareHandler = createApi({ vaultDir: () => apiRoot, sessionToken: 'test-token', getSettings: () => ({}) })
+    const noSt = await callApi(bareHandler, '/embedding/status')
+    const noTest = await callApi(bareHandler, '/embedding/test', { method: 'POST' })
+    const noRebuild = await callApi(bareHandler, '/embedding/rebuild', { method: 'POST' })
+    check('API embedding 路由无依赖时返回 501 且不调用',
+      noSt.code === 501 && noSt.body?.ok === false
+      && noTest.code === 501 && noTest.body?.ok === false
+      && noRebuild.code === 501 && noRebuild.body?.ok === false,
+      JSON.stringify({ noSt, noTest, noRebuild }))
+
+    const boom = new Error('boom /secret/model/path')
+    const throwHandler = createApi({
+      vaultDir: () => apiRoot,
+      sessionToken: 'test-token',
+      getSettings: () => ({}),
+      embeddingStatus: async () => { throw boom },
+      embeddingTest: async () => { throw boom },
+      embeddingRebuild: async () => { throw boom },
+    })
+    let throwCrash = false
+    let throwRes = []
+    try {
+      throwRes = [
+        await callApi(throwHandler, '/embedding/status'),
+        await callApi(throwHandler, '/embedding/test', { method: 'POST' }),
+        await callApi(throwHandler, '/embedding/rebuild', { method: 'POST' }),
+      ]
+    } catch { throwCrash = true }
+    check('API embedding 依赖抛错时不崩溃且返回安全错误（不泄露路径）',
+      !throwCrash && throwRes.length === 3
+      && throwRes.every((r) => r.code === 500 && r.body?.ok === false && !JSON.stringify(r.body).includes('/secret/model/path'))
+      && throwRes.every((r) => !String(r.body?.error || '').includes('secret')),
+      JSON.stringify({ throwCrash, throwRes: throwRes.map((r) => ({ code: r.code, body: r.body })) }))
+
+    const rebuildCalls = []
+    const rebuildHandler = createApi({
+      vaultDir: () => apiRoot,
+      sessionToken: 'test-token',
+      getSettings: () => ({}),
+      embeddingTest: async () => { rebuildCalls.push(['test']); return fakeTest },
+      embeddingRebuild: async (...args) => {
+        rebuildCalls.push(['rebuild', ...args])
+        return { ok: true, status: 'ready', indexed: 1, skipped: 0, removed: 0, pending: 0, total: 1, model: 'fake-model', dim: 2 }
+      },
+    })
+    const rebuildBody = await callApi(rebuildHandler, '/embedding/rebuild', {
+      method: 'POST',
+      body: { path: '/secret/model/path', modelPath: '/secret/model/path', batchSize: 999, total: 123 },
+    })
+    check('API /embedding/rebuild 忽略客户端 body/path 且响应不泄露路径',
+      rebuildBody.code === 200 && rebuildBody.body?.ok === true
+      && rebuildCalls.length === 1 && rebuildCalls[0]?.length === 1
+      && rebuildBody.body?.total === 1 && rebuildBody.body?.model === 'fake-model'
+      && !JSON.stringify(rebuildBody.body).includes('/secret/model/path')
+      && !Object.prototype.hasOwnProperty.call(rebuildBody.body || {}, 'modelPath'),
+      JSON.stringify({ code: rebuildBody.code, body: rebuildBody.body, rebuildCalls: rebuildCalls.map((c) => c.length) }))
+  } finally {
+    try { closeDb(apiRoot); rmSync(apiRoot, { recursive: true, force: true }) } catch {}
+  }
+
+  const idxSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const apiStart = idxSrc.indexOf('const handler = createApi({')
+  const apiEnd = apiStart >= 0 ? idxSrc.indexOf('configKeys:', apiStart) : -1
+  const apiBlock = apiStart >= 0 && apiEnd > apiStart ? idxSrc.slice(apiStart, apiEnd) : ''
+  const statusStart = apiBlock.indexOf('embeddingStatus: async () => {')
+  const testStart = apiBlock.indexOf('embeddingTest: async () => {')
+  const statusBlock = statusStart >= 0 && testStart > statusStart ? apiBlock.slice(statusStart, testStart) : ''
+  const wiringOk = idxSrc.includes("import { getEmbeddingIndexStats } from './lib/embed-index.js'")
+    && apiBlock.includes('embeddingStatus: async () => {')
+    && apiBlock.includes('embeddingTest: async () => {')
+    && apiBlock.includes('embeddingRebuild: async () => {')
+    && statusBlock.includes('getEmbeddingIndexStats(vaultDir(), { model: st.model, dim: st.dim })')
+    && statusBlock.includes('index: { total: index.total, indexed: index.indexed, pending: index.pending, stale: index.stale }')
+    && !statusBlock.includes('modelPath')
+  check('index.js 静态接线：getEmbeddingIndexStats 与 embeddingStatus/test/rebuild 依赖且 status 仅回传统计字段',
+    wiringOk,
+    JSON.stringify({ importOk: idxSrc.includes("import { getEmbeddingIndexStats } from './lib/embed-index.js'"), apiStart, apiEnd, hasStatus: apiBlock.includes('embeddingStatus: async () => {'), hasTest: apiBlock.includes('embeddingTest: async () => {'), hasRebuild: apiBlock.includes('embeddingRebuild: async () => {'), statusLen: statusBlock.length }))
+}
+
+// ============ 31. T1.5b 前端 Embedding 守卫 ============
+console.log('\n[31] T1.5b embedding UI & i18n guards')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const i18nSrc = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8')
+  const cfgSecCount = (clientSrc.match(/className="ml-cfg-sec"/g) || []).length
+  check('ConfigForm embedding 四字段接线、状态卡与三个请求路径齐全（分区仍为 5 个）',
+    clientSrc.includes('embeddingEnabled: s.embeddingEnabled === true,')
+    && clientSrc.includes("embeddingProvider: s.embeddingProvider || '',")
+    && clientSrc.includes("embeddingModel: s.embeddingModel || '',")
+    && clientSrc.includes("embeddingModelPath: s.embeddingModelPath || '',")
+    && clientSrc.includes("bool('embeddingEnabled', tr('config.embeddingEnabled'), tr('config.embeddingEnabledHint'))")
+    && clientSrc.includes('value={form.embeddingProvider}')
+    && clientSrc.includes('value={form.embeddingModel}')
+    && clientSrc.includes('value={form.embeddingModelPath}')
+    && clientSrc.includes('className="ml-embedding-card" role="status"')
+    && clientSrc.includes("api('/embedding/status')")
+    && clientSrc.includes("api('/embedding/test', { method: 'POST', body: {} })")
+    && clientSrc.includes("api('/embedding/rebuild', { method: 'POST', body: {} })")
+    && cfgSecCount === 5,
+    'cfgSec=' + cfgSecCount)
+
+  const embedKeyPrefix = (dict) => Object.keys(dict).filter((k) => k.startsWith('embedding.') || k.startsWith('config.embedding')).sort()
+  const zhDict = i18n.MESSAGES['zh-CN']
+  const enDict = i18n.MESSAGES.en
+  const zhEmbedKeys = embedKeyPrefix(zhDict)
+  const enEmbedKeys = embedKeyPrefix(enDict)
+  const placeholderSet = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+  const requiredEmbedKeys = [
+    'config.embeddingTitle', 'config.embeddingDesc', 'config.embeddingEnabled', 'config.embeddingProvider',
+    'config.embeddingModel', 'config.embeddingModelPath',
+    'embedding.statusTitle', 'embedding.testBtn', 'embedding.testing', 'embedding.rebuildBtn', 'embedding.rebuilding',
+    'embedding.stateDisabled', 'embedding.stateUnavailable', 'embedding.stateReady',
+    'embedding.reason.optional-package-missing', 'embedding.reason.model-files-missing',
+  ]
+  const requiredInBoth = requiredEmbedKeys.every((k) => (i18nSrc.match(new RegExp("'" + k.replace(/\./g, '\\.') + "':", 'g')) || []).length === 2)
+  const placeholderSame = zhEmbedKeys.every((k) => placeholderSet(zhDict[k]) === placeholderSet(enDict[k]))
+  const embedUiStart = clientSrc.indexOf('className="ml-embedding-head ml-span-2"')
+  const embedUiEnd = embedUiStart >= 0 ? clientSrc.indexOf('className="ml-cfg-sec" data-collapsed={collapsedSections.retention', embedUiStart) : -1
+  const embedUi = embedUiStart >= 0 && embedUiEnd > embedUiStart ? clientSrc.slice(embedUiStart, embedUiEnd) : ''
+  check('embedding 中英字典键集与占位符一致且新增 JSX 全走 tr()',
+    eq(zhEmbedKeys, enEmbedKeys) && requiredInBoth && placeholderSame
+    && embedUi.length > 0
+    && embedUi.includes("tr('config.embeddingTitle')")
+    && embedUi.includes("tr('embedding.statusTitle')")
+    && embedUi.includes("tr('embedding.testBtn')")
+    && embedUi.includes("tr('embedding.rebuildBtn')")
+    && !/[\u4e00-\u9fff]/.test(embedUi),
+    JSON.stringify({ zh: zhEmbedKeys.length, en: enEmbedKeys.length, requiredInBoth, placeholderSame, embedUiLen: embedUi.length }))
+
+  const embedAwaitRefresh = (clientSrc.match(/await loadEmbeddingStatus\(\)/g) || []).length
+  check('embedding 状态/错误/加载态齐全且测试/重建后刷新并覆盖异常分支',
+    clientSrc.includes('const [statusLoading, setStatusLoading] = useState(false)')
+    && clientSrc.includes("const [statusErr, setStatusErr] = useState('')")
+    && clientSrc.includes('const [testBusy, setTestBusy] = useState(false)')
+    && clientSrc.includes("const [testErr, setTestErr] = useState('')")
+    && clientSrc.includes('const [testRes, setTestRes] = useState(null)')
+    && clientSrc.includes('const [rebuildBusy, setRebuildBusy] = useState(false)')
+    && clientSrc.includes("const [rebuildErr, setRebuildErr] = useState('')")
+    && clientSrc.includes('const [rebuildRes, setRebuildRes] = useState(null)')
+    && clientSrc.includes('{statusLoading &&')
+    && clientSrc.includes('{statusErr &&')
+    && clientSrc.includes('{embedStatus &&')
+    && clientSrc.includes('{testRes &&')
+    && clientSrc.includes('{testErr &&')
+    && clientSrc.includes('{rebuildRes &&')
+    && clientSrc.includes('{rebuildErr &&')
+    && clientSrc.includes("setStatusErr(tr('embedding.statusLoadFailed'")
+    && clientSrc.includes("setTestErr(tr('embedding.testFailed'")
+    && clientSrc.includes("setTestErr(tr('embedding.testError'")
+    && clientSrc.includes("setRebuildErr(tr('embedding.rebuildFailed'")
+    && clientSrc.includes("setRebuildErr(tr('embedding.rebuildError'")
+    && embedAwaitRefresh >= 2,
+    'awaitRefresh=' + embedAwaitRefresh)
+
+  const statusKeysStart = clientSrc.indexOf('const EMBED_STATUS_KEYS = {')
+  const reasonKeysStart = clientSrc.indexOf('const EMBED_REASON_KEYS = {')
+  const reasonKeysEnd = clientSrc.indexOf('const embStatusText =')
+  const embedStatusKeysBlock = statusKeysStart >= 0 && reasonKeysStart > statusKeysStart ? clientSrc.slice(statusKeysStart, reasonKeysStart) : ''
+  const embedReasonKeysBlock = reasonKeysStart >= 0 && reasonKeysEnd > reasonKeysStart ? clientSrc.slice(reasonKeysStart, reasonKeysEnd) : ''
+  const reqStatuses = ['disabled', 'unavailable', 'ready']
+  const reqReasons = ['disabled', 'unavailable', 'ready', 'provider-not-installed', 'optional-package-missing', 'model-path-missing', 'model-path-not-directory', 'model-files-missing', 'model-config-invalid', 'provider-timeout', 'embed-timeout', 'local-backend-unavailable']
+  check('embedding 原因本地化覆盖状态与已知 reason，未知 reason 安全回退',
+    reqStatuses.every((s) => embedStatusKeysBlock.includes(`${s}: 'embedding.state`))
+    && reqReasons.every((r) => embedReasonKeysBlock.includes(`${r}: 'embedding.reason.${r}'`) || embedReasonKeysBlock.includes(`'${r}': 'embedding.reason.${r}'`))
+    && clientSrc.includes("const base = text.split(':')[0]")
+    && clientSrc.includes("tr('embedding.reasonWithDetail', { reason: mapped, detail: text.slice(base.length + 1) })")
+    && clientSrc.includes("tr('embedding.reasonUnknown', { reason: text })")
+    && clientSrc.includes('localizeServerError(text, effectiveLanguage)'),
+    JSON.stringify({ statusLen: embedStatusKeysBlock.length, reasonLen: embedReasonKeysBlock.length }))
+
+  const embedReqLines = clientSrc.split('\n').filter((l) => l.includes("api('/embedding/test'") || l.includes("api('/embedding/rebuild'"))
+  check('embedding 按钮禁用防重复、loading 文案、卸载安全且请求不发送路径参数',
+    clientSrc.includes('const embeddingMountedRef = useRef(true)')
+    && clientSrc.includes('const embedStatusSeq = useRef(0)')
+    && clientSrc.includes('embeddingMountedRef.current = false')
+    && clientSrc.includes('seq !== embedStatusSeq.current')
+    && clientSrc.includes('if (testBusy) return')
+    && clientSrc.includes('if (rebuildBusy) return')
+    && clientSrc.includes('disabled={testBusy}') && clientSrc.includes('disabled={rebuildBusy}')
+    && clientSrc.includes("{testBusy ? tr('embedding.testing') : tr('embedding.testBtn')}")
+    && clientSrc.includes("{rebuildBusy ? tr('embedding.rebuilding') : tr('embedding.rebuildBtn')}")
+    && embedReqLines.length === 2 && embedReqLines.every((l) => l.includes('body: {}') && !/modelPath|\bpath\b/.test(l)),
+    'reqLines=' + embedReqLines.length)
+}
+
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
 const saidSmoke = Number((/npm test\s+#\s*(\d+)\s*项守卫/.exec(readme) || [])[1])
 check('README 声明的守卫数与实测一致', saidSmoke === pass + fail + 1, `README=${saidSmoke} 实测=${pass + fail + 1}`)

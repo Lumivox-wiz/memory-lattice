@@ -438,6 +438,19 @@ const CSS = `
 .ml-config .ml-field, .ml-config .ml-import { max-width: none; }
 .ml-config .ml-import { margin-bottom: 10px; }
 .ml-config .ml-import + .ml-import { padding-top: 12px; border-top: 1px solid var(--ml-border); }
+.ml-embedding-head { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; }
+.ml-embedding-head b { font-size: 12.5px; font-weight: 600; color: var(--ml-text); }
+.ml-embedding-head small { color: var(--ml-text-2); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.ml-embedding-card { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%;
+  overflow-wrap: anywhere; padding: 10px 12px; margin: 4px 0 10px; background: var(--ml-surface-subtle);
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); }
+.ml-embedding-card .ml-field { margin-bottom: 0; }
+.ml-embedding-status { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; color: var(--ml-text-2); }
+.ml-embedding-status b { font-weight: 600; color: var(--ml-text); }
+.ml-embedding-status-row { overflow-wrap: anywhere; }
+.ml-embedding-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ml-embedding-path { width: 100%; max-width: 100%; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.ml-embedding-card input, .ml-embedding-card select { max-width: 100%; min-width: 0; }
 .ml-cfg-sec { background: var(--ml-surface); border: 1px solid var(--ml-border);
   border-radius: var(--ml-radius-lg); padding: 14px 14px 6px; }
 .ml-sec-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -1996,6 +2009,10 @@ function configFormFromSettings(s = {}) {
     conflictAutoResolve: s.conflictAutoResolve === true,
     semanticRecall: s.semanticRecall === true,
     vectorRecall: s.vectorRecall !== false,
+    embeddingEnabled: s.embeddingEnabled === true,
+    embeddingProvider: s.embeddingProvider || '',
+    embeddingModel: s.embeddingModel || '',
+    embeddingModelPath: s.embeddingModelPath || '',
     backupAuto: s.backupAuto === true,
     backupEncrypt: s.backupEncrypt === true,
     backupIntervalHours: String(s.backupIntervalHours ?? 24),
@@ -2073,6 +2090,145 @@ function ConfigForm({ cfg, onSave, onDirtyChange, onImported, t, languagePrefere
       if (d.ok) { setProviders(d.providers || []); setProviderNote(d.note ? localizeServerError(d.note, effectiveLanguage) : (d.providers?.length ? '' : translate(effectiveLanguage, 'config.providerEmpty'))) }
     })
   }, [effectiveLanguage])
+  // 本地 embedding：状态读取、手动检测与索引重建（默认关闭，不影响现有检索）
+  const [embedStatus, setEmbedStatus] = useState(null)
+  const [statusLoading, setStatusLoading] = useState(false)
+  const [statusErr, setStatusErr] = useState('')
+  const [testBusy, setTestBusy] = useState(false)
+  const [testRes, setTestRes] = useState(null)
+  const [testErr, setTestErr] = useState('')
+  const [rebuildBusy, setRebuildBusy] = useState(false)
+  const [rebuildRes, setRebuildRes] = useState(null)
+  const [rebuildErr, setRebuildErr] = useState('')
+  const embeddingMountedRef = useRef(true)
+  const embedStatusSeq = useRef(0)
+  useEffect(() => {
+    embeddingMountedRef.current = true
+    return () => { embeddingMountedRef.current = false }
+  }, [])
+  const EMBED_STATUS_KEYS = { disabled: 'embedding.stateDisabled', unavailable: 'embedding.stateUnavailable', ready: 'embedding.stateReady' }
+  const EMBED_REASON_KEYS = {
+    disabled: 'embedding.reason.disabled',
+    unavailable: 'embedding.reason.unavailable',
+    ready: 'embedding.reason.ready',
+    'provider-not-installed': 'embedding.reason.provider-not-installed',
+    'missing-provider': 'embedding.reason.missing-provider',
+    'missing-model-path': 'embedding.reason.missing-model-path',
+    'optional-package-missing': 'embedding.reason.optional-package-missing',
+    'model-path-missing': 'embedding.reason.model-path-missing',
+    'model-path-not-directory': 'embedding.reason.model-path-not-directory',
+    'model-files-missing': 'embedding.reason.model-files-missing',
+    'model-config-invalid': 'embedding.reason.model-config-invalid',
+    'provider-timeout': 'embedding.reason.provider-timeout',
+    'embed-timeout': 'embedding.reason.embed-timeout',
+    'provider-load-failed': 'embedding.reason.provider-load-failed',
+    'provider-unavailable': 'embedding.reason.provider-unavailable',
+    'local-backend-unavailable': 'embedding.reason.local-backend-unavailable',
+    'embed-failed': 'embedding.reason.embed-failed',
+    'invalid-dim': 'embedding.reason.invalid-dim',
+    'invalid-vector': 'embedding.reason.invalid-vector',
+    'invalid-vectors': 'embedding.reason.invalid-vectors',
+    'empty-text': 'embedding.reason.empty-text',
+    'create-failed': 'embedding.reason.create-failed',
+    'invalid-service': 'embedding.reason.invalid-service',
+    'config-failed': 'embedding.reason.config-failed',
+    'texts-not-array': 'embedding.reason.texts-not-array',
+  }
+  const embStatusText = (raw) => {
+    const key = EMBED_STATUS_KEYS[raw]
+    if (key) return tr(key)
+    return raw ? String(raw) : tr('embedding.stateUnknown')
+  }
+  const embeddingReasonText = (raw) => {
+    const text = String(raw || '').trim()
+    if (!text) return tr('embedding.reason.none')
+    const base = text.split(':')[0]
+    const mappedKey = EMBED_REASON_KEYS[base]
+    if (mappedKey) {
+      const mapped = tr(mappedKey)
+      return text === base ? mapped : tr('embedding.reasonWithDetail', { reason: mapped, detail: text.slice(base.length + 1) })
+    }
+    const localized = localizeServerError(text, effectiveLanguage)
+    if (localized && localized !== text) return localized
+    return tr('embedding.reasonUnknown', { reason: text })
+  }
+  const resolveEmbeddingError = (raw) => {
+    const text = String(raw ?? '').trim()
+    if (!text) return tr('error.unknown')
+    return localizeServerError(text, effectiveLanguage) || tr('error.unknown')
+  }
+  const loadEmbeddingStatus = async () => {
+    const seq = ++embedStatusSeq.current
+    setStatusLoading(true)
+    setStatusErr('')
+    try {
+      const d = await api('/embedding/status')
+      if (!embeddingMountedRef.current || seq !== embedStatusSeq.current) return
+      if (d && d.ok) {
+        setEmbedStatus(d)
+      } else {
+        setEmbedStatus(null)
+        setStatusErr(tr('embedding.statusLoadFailed', { error: resolveEmbeddingError(d?.error) }))
+      }
+    } catch (e) {
+      if (!embeddingMountedRef.current || seq !== embedStatusSeq.current) return
+      setEmbedStatus(null)
+      setStatusErr(tr('embedding.statusLoadFailed', { error: resolveEmbeddingError(e?.message || e) }))
+    } finally {
+      if (embeddingMountedRef.current && seq === embedStatusSeq.current) setStatusLoading(false)
+    }
+  }
+  useEffect(() => {
+    loadEmbeddingStatus()
+  }, [cfg.settings?.embeddingEnabled, cfg.settings?.embeddingProvider, cfg.settings?.embeddingModel, cfg.settings?.embeddingModelPath, effectiveLanguage])
+  const runEmbeddingTest = async () => {
+    if (testBusy) return
+    setTestBusy(true)
+    setTestErr('')
+    setTestRes(null)
+    try {
+      const d = await api('/embedding/test', { method: 'POST', body: {} })
+      if (!embeddingMountedRef.current) return
+      if (d && d.ok) {
+        setTestRes({ vectorDim: Number(d.vectorDim) || 0 })
+      } else {
+        const why = d?.reason ? embeddingReasonText(d.reason) : resolveEmbeddingError(d?.error)
+        setTestErr(tr('embedding.testFailed', { reason: why }))
+      }
+      await loadEmbeddingStatus()
+    } catch (e) {
+      if (embeddingMountedRef.current) setTestErr(tr('embedding.testError', { error: resolveEmbeddingError(e?.message || e) }))
+    } finally {
+      if (embeddingMountedRef.current) setTestBusy(false)
+    }
+  }
+  const runEmbeddingRebuild = async () => {
+    if (rebuildBusy) return
+    setRebuildBusy(true)
+    setRebuildErr('')
+    setRebuildRes(null)
+    try {
+      const d = await api('/embedding/rebuild', { method: 'POST', body: {} })
+      if (!embeddingMountedRef.current) return
+      if (d && d.ok) {
+        setRebuildRes({
+          indexed: Number(d.indexed) || 0,
+          skipped: Number(d.skipped) || 0,
+          removed: Number(d.removed) || 0,
+          pending: Number(d.pending) || 0,
+          total: Number(d.total) || 0,
+        })
+      } else {
+        const why = d?.reason ? embeddingReasonText(d.reason) : resolveEmbeddingError(d?.error)
+        setRebuildErr(tr('embedding.rebuildFailed', { reason: why }))
+      }
+      await loadEmbeddingStatus()
+    } catch (e) {
+      if (embeddingMountedRef.current) setRebuildErr(tr('embedding.rebuildError', { error: resolveEmbeddingError(e?.message || e) }))
+    } finally {
+      if (embeddingMountedRef.current) setRebuildBusy(false)
+    }
+  }
   const models = providers.find((p) => p.id === form.captureProvider)?.models || []
   const personaModels = providers.find((p) => p.id === form.personaProvider)?.models || []
   const num = (k, label, hint) => {
@@ -2201,6 +2357,69 @@ function ConfigForm({ cfg, onSave, onDirtyChange, onImported, t, languagePrefere
               {personaModels.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </label>
+          <div className="ml-embedding-head ml-span-2">
+            <b>{tr('config.embeddingTitle')}</b>
+            <small>{tr('config.embeddingDesc')}</small>
+          </div>
+          {bool('embeddingEnabled', tr('config.embeddingEnabled'), tr('config.embeddingEnabledHint'))}
+          <label className="ml-field">
+            <span>{tr('config.embeddingProvider')}</span>
+            <select value={form.embeddingProvider} onChange={(e) => { setForm({ ...form, embeddingProvider: e.target.value }); setSaveErr('') }}>
+              <option value="">{tr('config.embeddingProviderNone')}</option>
+              <option value="local">{tr('config.embeddingProviderLocal')}</option>
+            </select>
+            <small>{tr('config.embeddingProviderHint')}</small>
+          </label>
+          <label className="ml-field">
+            <span>{tr('config.embeddingModel')}</span>
+            <input value={form.embeddingModel} placeholder={tr('config.embeddingModelPlaceholder')}
+              onChange={(e) => { setForm({ ...form, embeddingModel: e.target.value }); setSaveErr('') }} />
+            <small>{tr('config.embeddingModelHint')}</small>
+          </label>
+          <label className="ml-field ml-span-2">
+            <span>{tr('config.embeddingModelPath')}</span>
+            <input value={form.embeddingModelPath} placeholder={tr('config.embeddingModelPathPlaceholder')} className="ml-embedding-path"
+              onChange={(e) => { setForm({ ...form, embeddingModelPath: e.target.value }); setSaveErr('') }} />
+            <small>{tr('config.embeddingModelPathHint')}</small>
+          </label>
+          <div className="ml-embedding-card" role="status" aria-live="polite">
+            <div className="ml-embedding-status">
+              <b>{tr('embedding.statusTitle')}</b>
+              {statusLoading && <span>{tr('embedding.loading')}</span>}
+              {statusErr && <small className="ml-note-err">{statusErr}</small>}
+              {embedStatus && (
+                <>
+                  <div className="ml-embedding-status-row">{tr('embedding.enabledLabel', { enabled: embedStatus.enabled ? tr('embedding.enabledOn') : tr('embedding.enabledOff') })} · {tr('embedding.statusLabel', { status: embStatusText(embedStatus.status) })}</div>
+                  {embedStatus.reason ? <div className="ml-embedding-status-row">{tr('embedding.reasonLabel', { reason: embeddingReasonText(embedStatus.reason) })}</div> : null}
+                  <div className="ml-embedding-status-row">{tr('embedding.modelDim', { model: embedStatus.model || tr('common.dash'), dim: formatNumber(embedStatus.dim || 0, effectiveLanguage) })}</div>
+                  {embedStatus.index && (
+                    <>
+                      <div className="ml-embedding-status-row">{tr('embedding.indexSummary', { indexed: formatNumber(embedStatus.index.indexed ?? 0, effectiveLanguage), total: formatNumber(embedStatus.index.total ?? 0, effectiveLanguage) })}</div>
+                      {(embedStatus.index.pending !== undefined || embedStatus.index.stale !== undefined) && (
+                        <div className="ml-embedding-status-row">{tr('embedding.indexExtra', { pending: formatNumber(embedStatus.index.pending ?? 0, effectiveLanguage), stale: formatNumber(embedStatus.index.stale ?? 0, effectiveLanguage) })}</div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="ml-embedding-actions">
+              <button type="button" disabled={testBusy} onClick={runEmbeddingTest}>{testBusy ? tr('embedding.testing') : tr('embedding.testBtn')}</button>
+              <button type="button" disabled={rebuildBusy} onClick={runEmbeddingRebuild}>{rebuildBusy ? tr('embedding.rebuilding') : tr('embedding.rebuildBtn')}</button>
+            </div>
+            {testRes && <small className="ml-note-ok">{tr('embedding.testOk', { dim: formatNumber(testRes.vectorDim, effectiveLanguage) })}</small>}
+            {testErr && <small className="ml-note-err">{testErr}</small>}
+            {rebuildRes && (
+              <small className="ml-note-ok">{tr('embedding.rebuildDone', {
+                indexed: formatNumber(rebuildRes.indexed, effectiveLanguage),
+                skipped: formatNumber(rebuildRes.skipped, effectiveLanguage),
+                removed: formatNumber(rebuildRes.removed, effectiveLanguage),
+                pending: formatNumber(rebuildRes.pending, effectiveLanguage),
+                total: formatNumber(rebuildRes.total, effectiveLanguage),
+              })}</small>
+            )}
+            {rebuildErr && <small className="ml-note-err">{rebuildErr}</small>}
+          </div>
         </div>
         </div>
       </section>
