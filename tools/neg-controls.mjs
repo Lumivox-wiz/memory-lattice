@@ -235,6 +235,12 @@ const cases = [
   { name: '后端错误提示不再本地化', file: 'src/i18n.js', from: "  '记忆不存在': 'Memory not found',", to: "  '记忆不存在': '记忆不存在',", expect: '动态错误与后端提示本地化' },
   // G3-3 窄屏与英文长文案布局适配
   { name: '窄屏配置网格退回固定最小宽度', file: 'src/client.jsx', from: '.ml-config .ml-cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));', to: '.ml-config .ml-cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));', expect: '窄屏与英文长文案布局适配' },
+  // T1.1 Embedding 抽象层
+  { name: 'embedding 开关改成默认开启', file: 'index.js', from: '  embeddingEnabled: z.boolean().default(false),', to: '  embeddingEnabled: z.boolean().default(true),', expect: 'Embedding 配置默认关闭且 provider/model/path 为空串' },
+  { name: 'embedding 关闭分支被跳过', file: 'lib/embeddings.js', from: "  if (!norm.enabled) return make('disabled', 'disabled')", to: "  if (false) return make('disabled', 'disabled')", expect: 'Embedding 默认关闭时不调用 loadProvider 且返回 disabled' },
+  { name: 'embedding 缺 provider 不提前回退', file: 'lib/embeddings.js', from: "  if (!norm.provider) return make('unavailable', 'missing-provider')", to: "  if (false) return make('unavailable', 'missing-provider')", expect: 'Embedding 缺 provider/modelPath 与 loader 失败/抛错安全回退' },
+  { name: 'embedding 向量维度校验被去掉', file: 'lib/embeddings.js', from: "    if (row.length !== dim) return 'vector-dim-mismatch'", to: "    if (false) return 'vector-dim-mismatch'", expect: 'Embedding 注入假 provider 时 ready、维度校验与超时/非法向量回退' },
+  { name: 'embedding 空 texts 仍调用 provider', file: 'lib/embeddings.js', from: "      if (texts.length === 0) return { ok: true, vectors: [] }", to: "      if (false) return { ok: true, vectors: [] }", expect: 'Embedding 空 texts 不调用 provider 且快速返回空向量' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

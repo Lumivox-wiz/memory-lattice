@@ -17,6 +17,7 @@ import { createApi } from '../lib/api.js'
 import * as backup from '../lib/backup.js'
 import * as retention from '../lib/retention.js'
 import { redactSensitive } from '../lib/safety.js'
+import * as embeddings from '../lib/embeddings.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
 import { groupByKind } from '../src/group.js'
 import { createPager } from '../src/pager.js'
@@ -2835,6 +2836,187 @@ console.log('\n[24] G3-3 narrow layout & long-copy i18n layout')
     && longOnes.length === 0 && i18n.translate('en', 'config.auditAll') === 'Review long-term writes'
     && i18n.translate('en', 'backup.modeFull') === 'Full — all data' && i18n.translate('en', 'filter.allStatuses') === 'All (no trash)',
     JSON.stringify({ longOnes }))
+}
+
+// ============ 25. T1.1 Embedding 抽象层 ============
+console.log('\n[25] T1.1 embedding abstraction')
+{
+  const embIndex = await import('../index.js')
+  const normDefault = embeddings.normalizeEmbeddingConfig({})
+  const normTrim = embeddings.normalizeEmbeddingConfig({
+    embeddingEnabled: true,
+    embeddingProvider: '  local  ',
+    embeddingModel: '  bge-small  ',
+    embeddingModelPath: '  /models/bge  ',
+  })
+  const schemaOk = embIndex.Config.dict.embeddingEnabled?.type === 'boolean'
+    && embIndex.Config.dict.embeddingProvider?.type === 'string'
+    && embIndex.Config.dict.embeddingModel?.type === 'string'
+    && embIndex.Config.dict.embeddingModelPath?.type === 'string'
+  const embDefaults = {
+    embeddingEnabled: embIndex.Config.dict.embeddingEnabled?.meta?.default,
+    embeddingProvider: embIndex.Config.dict.embeddingProvider?.meta?.default,
+    embeddingModel: embIndex.Config.dict.embeddingModel?.meta?.default,
+    embeddingModelPath: embIndex.Config.dict.embeddingModelPath?.meta?.default,
+  }
+  check('Embedding 配置默认关闭且 provider/model/path 为空串',
+    schemaOk
+    && embDefaults.embeddingEnabled === false
+    && embDefaults.embeddingProvider === ''
+    && embDefaults.embeddingModel === ''
+    && embDefaults.embeddingModelPath === ''
+    && eq(normDefault, { enabled: false, provider: '', model: '', modelPath: '' })
+    && eq(normTrim, { enabled: true, provider: 'local', model: 'bge-small', modelPath: '/models/bge' }),
+    JSON.stringify({ defaults: embDefaults, normDefault, normTrim }))
+
+  let disabledLoads = 0
+  let disabledEmbeds = 0
+  const disabledSvc = await embeddings.createEmbeddingService({}, {
+    loadProvider: async () => {
+      disabledLoads++
+      return { ok: true, embedder: { id: 'spy', model: 'spy', dim: 2, embed: async (t) => { disabledEmbeds++; return t.map(() => [0, 0]) } } }
+    },
+  })
+  const disabledEmbed = await disabledSvc.embed(['hello'])
+  const oddEnabled = embeddings.normalizeEmbeddingConfig({ embeddingEnabled: 'true' })
+  const truthySvc = await embeddings.createEmbeddingService(
+    { embeddingEnabled: 1, embeddingProvider: 'p', embeddingModelPath: '/p' },
+    { loadProvider: async () => { disabledLoads++; return { ok: true, embedder: { id: 'x', model: 'm', dim: 1, embed: async () => [[1]] } } } },
+  )
+  check('Embedding 默认关闭时不调用 loadProvider 且返回 disabled',
+    disabledSvc.enabled === false
+    && disabledSvc.status === 'disabled'
+    && disabledSvc.reason === 'disabled'
+    && disabledLoads === 0
+    && disabledEmbeds === 0
+    && disabledEmbed.ok === false
+    && disabledEmbed.reason === 'disabled'
+    && oddEnabled.enabled === false
+    && truthySvc.enabled === false
+    && truthySvc.status === 'disabled'
+    && disabledLoads === 0,
+    JSON.stringify({ status: disabledSvc.status, reason: disabledSvc.reason, disabledLoads, oddEnabled, truthyStatus: truthySvc.status }))
+
+  let failCalls = 0
+  const noProvider = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingModelPath: '/m' },
+    { loadProvider: async () => { failCalls++; return { ok: true } } },
+  )
+  const noPath = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'p' },
+    { loadProvider: async () => { failCalls++; return { ok: true } } },
+  )
+  const defaultLoaderSvc = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'local', embeddingModelPath: '/m' },
+  )
+  const loaderFail = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'p', embeddingModelPath: '/m' },
+    { loadProvider: async () => ({ ok: false, reason: 'boom-not-ok' }) },
+  )
+  const loaderThrow = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'p', embeddingModelPath: '/m' },
+    { loadProvider: async () => { throw new Error('loader-crashed') } },
+  )
+  const loaderSyncThrow = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'p', embeddingModelPath: '/m' },
+    { loadProvider: () => { throw new Error('sync-crash') } },
+  )
+  const badEmbedder = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'p', embeddingModelPath: '/m' },
+    { loadProvider: async () => ({ ok: true, embedder: { id: 'x', model: 'm', dim: 0, embed: async () => [] } }) },
+  )
+  const loaderTimeout = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'p', embeddingModelPath: '/m' },
+    { timeoutMs: 20, loadProvider: () => new Promise(() => {}) },
+  )
+  const unavailEmbed = await loaderFail.embed(['x'])
+  const invalidReasons = [
+    embeddings.validateEmbedder(null),
+    embeddings.validateEmbedder({ id: ' ', model: 'm', dim: 1, embed: async () => [] }),
+    embeddings.validateEmbedder({ id: 'x', model: '', dim: 1, embed: async () => [] }),
+    embeddings.validateEmbedder({ id: 'x', model: 'm', dim: 1.5, embed: async () => [] }),
+    embeddings.validateEmbedder({ id: 'x', model: 'm', dim: 1 }),
+  ]
+  check('Embedding 缺 provider/modelPath 与 loader 失败/抛错安全回退',
+    noProvider.status === 'unavailable' && noProvider.reason === 'missing-provider'
+    && noPath.status === 'unavailable' && noPath.reason === 'missing-model-path'
+    && failCalls === 0
+    && defaultLoaderSvc.status === 'unavailable' && defaultLoaderSvc.reason === 'provider-not-installed'
+    && loaderFail.status === 'unavailable' && loaderFail.reason === 'boom-not-ok'
+    && loaderThrow.status === 'unavailable' && loaderThrow.reason.includes('loader-crashed')
+    && loaderSyncThrow.status === 'unavailable' && loaderSyncThrow.reason.includes('sync-crash')
+    && badEmbedder.status === 'unavailable' && badEmbedder.reason.includes('invalid-embedder')
+    && loaderTimeout.status === 'unavailable' && loaderTimeout.reason === 'provider-timeout'
+    && unavailEmbed.ok === false && unavailEmbed.reason === 'boom-not-ok'
+    && invalidReasons.every((r) => typeof r === 'string' && r.length > 0),
+    JSON.stringify({
+      noProvider, noPath, failCalls, defaultLoaderSvc,
+      loaderFail, loaderThrow, loaderSyncThrow, badEmbedder, loaderTimeout, unavailEmbed, invalidReasons,
+    }))
+
+  let embedCalls = 0
+  const fakeEmbedder = {
+    id: 'fake-local',
+    model: 'fake-embed',
+    dim: 3,
+    embed: async (texts) => {
+      embedCalls++
+      return texts.map((t, i) => [String(t).length, i, 1])
+    },
+  }
+  const readyCfg = { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'fake-model', embeddingModelPath: '/fake/model' }
+  const readySvc = await embeddings.createEmbeddingService(readyCfg, {
+    loadProvider: async () => ({ ok: true, embedder: fakeEmbedder }),
+    timeoutMs: 100,
+  })
+  const readyRes = await readySvc.embed(['hi', 'there'])
+  const callsAfterReady = embedCalls
+  const embedWith = (embedFn, opts = {}) => embeddings.createEmbeddingService(readyCfg, {
+    loadProvider: async () => ({ ok: true, embedder: { ...fakeEmbedder, embed: embedFn } }),
+    ...opts,
+  })
+  const mismatchCount = await (await embedWith(async () => [[1, 2, 3]])).embed(['a', 'b'])
+  const mismatchDim = await (await embedWith(async (texts) => texts.map(() => [1, 2]))).embed(['a'])
+  const nonNumeric = await (await embedWith(async (texts) => texts.map(() => [1, 'x', 3]))).embed(['a'])
+  const flatVectors = await (await embedWith(async (texts) => texts.map(() => 1))).embed(['a'])
+  const throwingRes = await (await embedWith(async () => { throw new Error('embed-crashed') })).embed(['a'])
+  const hangSvc = await embedWith(() => new Promise(() => {}), { timeoutMs: 25 })
+  const t0 = Date.now()
+  const timeoutRes = await hangSvc.embed(['a'])
+  const elapsed = Date.now() - t0
+  const validReason = embeddings.validateEmbedder(fakeEmbedder) === '' && embeddings.validateEmbedder(null) !== ''
+  check('Embedding 注入假 provider 时 ready、维度校验与超时/非法向量回退',
+    readySvc.enabled === true && readySvc.status === 'ready' && readySvc.reason === ''
+    && readySvc.provider === 'local' && readySvc.model === 'fake-model'
+    && readySvc.dim === 3 && readySvc.embedder === fakeEmbedder
+    && validReason
+    && readyRes.ok === true && eq(readyRes.vectors, [[2, 0, 1], [5, 1, 1]])
+    && callsAfterReady === 1
+    && mismatchCount.ok === false && mismatchCount.reason.includes('invalid-vectors')
+    && mismatchDim.ok === false && mismatchDim.reason.includes('invalid-vectors')
+    && nonNumeric.ok === false && nonNumeric.reason.includes('invalid-vectors')
+    && flatVectors.ok === false && flatVectors.reason.includes('invalid-vectors')
+    && throwingRes.ok === false && throwingRes.reason.includes('embed-crashed')
+    && timeoutRes.ok === false && timeoutRes.reason === 'embed-timeout'
+    && elapsed < 1000,
+    JSON.stringify({
+      status: readySvc.status, readyRes, callsAfterReady,
+      mismatchCount, mismatchDim, nonNumeric, flatVectors, throwingRes, timeoutRes, elapsed,
+    }))
+
+  let emptyCalls = 0
+  const emptySvc = await embeddings.createEmbeddingService(readyCfg, {
+    loadProvider: async () => ({
+      ok: true,
+      embedder: { id: 'empty', model: 'empty', dim: 2, embed: async (texts) => { emptyCalls++; return texts.map(() => [0, 0]) } },
+    }),
+  })
+  const emptyRes = await emptySvc.embed([])
+  check('Embedding 空 texts 不调用 provider 且快速返回空向量',
+    emptySvc.status === 'ready'
+    && emptyRes.ok === true && eq(emptyRes.vectors, [])
+    && emptyCalls === 0,
+    JSON.stringify({ status: emptySvc.status, emptyRes, emptyCalls }))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
