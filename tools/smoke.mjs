@@ -18,6 +18,7 @@ import * as backup from '../lib/backup.js'
 import * as retention from '../lib/retention.js'
 import { redactSensitive } from '../lib/safety.js'
 import * as embeddings from '../lib/embeddings.js'
+import * as embedIndex from '../lib/embed-index.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
 import { groupByKind } from '../src/group.js'
 import { createPager } from '../src/pager.js'
@@ -3017,6 +3018,291 @@ console.log('\n[25] T1.1 embedding abstraction')
     && emptyRes.ok === true && eq(emptyRes.vectors, [])
     && emptyCalls === 0,
     JSON.stringify({ status: emptySvc.status, emptyRes, emptyCalls }))
+}
+
+// ============ 26. T1.2 向量表迁移与增量索引 ============
+console.log('\n[26] T1.2 embedding vector table & incremental index')
+async function makeReadyService(model, dim, embedFn) {
+  const embedder = {
+    id: 'fake-local',
+    model,
+    dim,
+    embed: embedFn || (async (texts) => texts.map((t, i) => Array.from({ length: dim }, (_, j) => ((String(t).length + i + j) % 7) / 7))),
+  }
+  return embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: model, embeddingModelPath: '/fake/model' },
+    { loadProvider: async () => ({ ok: true, embedder }) },
+  )
+}
+{
+  const oldRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-migrate-'))
+  const legacy = store.writeMemory(oldRoot, {
+    layer: 'ltm', kind: 'knowledge', title: '旧库保留记忆', body: '旧库正文', tags: ['旧'], status: 'active',
+  })
+  const firstDb = getDb(oldRoot)
+  firstDb.exec('DROP TABLE memory_vectors')
+  closeDb(oldRoot)
+  const reopened = getDb(oldRoot)
+  const table = reopened.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memory_vectors'").get()
+  const cols = reopened.prepare('PRAGMA table_info(memory_vectors)').all().map((c) => c.name)
+  const kept = reopened.prepare('SELECT id, title, body, status FROM memories WHERE id = ?').get(legacy.id)
+  const sameInstance = getDb(oldRoot) === reopened
+  const countAfterReopen = Number(reopened.prepare('SELECT COUNT(*) n FROM memories').get().n)
+  const reopenedAgain = getDb(oldRoot)
+  const tableAgain = reopenedAgain.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_vectors'").get()
+  check('旧库自动建表且已有记忆保留、重复 getDb 幂等',
+    !!table && /REFERENCES memories/i.test(table.sql) && /ON DELETE CASCADE/i.test(table.sql)
+    && ['memory_id', 'model', 'dim', 'content_hash', 'vector', 'updated_at'].every((c) => cols.includes(c))
+    && !!kept && kept.title === '旧库保留记忆' && kept.body === '旧库正文' && kept.status === 'active'
+    && sameInstance && countAfterReopen === 1 && !!tableAgain,
+    JSON.stringify({ table: table?.sql, cols, kept, sameInstance, countAfterReopen }))
+}
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-index-'))
+  const db = getDb(root)
+  const m1 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '索引甲', body: '第一条正文', tags: ['b', 'a'], status: 'active' })
+  const m2 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '索引乙', body: '第二条正文', tags: ['c'], status: 'active' })
+  const m3 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '索引丙', body: '第三条正文', tags: ['d'], status: 'active' })
+  const hOrder1 = embedIndex.sourceHash({ title: 'T', body: 'B', tags: ['x', 'y'] })
+  const hOrder2 = embedIndex.sourceHash({ title: 'T', body: 'B', tags: '["y", "x"]' })
+  const hChanged = embedIndex.sourceHash({ title: 'T2', body: 'B', tags: ['x', 'y'] })
+  const enc = embedIndex.encodeVector([0.5, -0.25, 1.5, 0])
+  const dec = embedIndex.decodeVector(enc, 4)
+  const decOk = dec instanceof Float32Array && dec.length === 4 && dec[0] === 0.5 && dec[1] === -0.25 && dec[2] === 1.5 && dec[3] === 0
+  const badDec = embedIndex.decodeVector(enc, 3) === null
+    && embedIndex.decodeVector(new Uint8Array([1, 2, 3]), 4) === null
+    && embedIndex.decodeVector(null, 4) === null
+  let encThrow = false
+  try { embedIndex.encodeVector([NaN]) } catch { encThrow = true }
+
+  let calls = 0
+  const seen = []
+  const svc = await makeReadyService('fake-model', 4, async (texts) => {
+    calls++
+    seen.push(texts.length)
+    return texts.map((t, i) => [String(t).length % 7, i + 1, 0.25, -0.5])
+  })
+  const now1 = 1700000000000
+  const first = await embedIndex.indexPendingEmbeddings(root, svc, { batchSize: 2, now: now1 })
+  const stats1 = embedIndex.getEmbeddingIndexStats(root, { model: svc.model, dim: svc.dim })
+  const rows1 = db.prepare('SELECT * FROM memory_vectors ORDER BY memory_id').all()
+  const vec1 = embedIndex.decodeVector(rows1[0]?.vector, 4)
+  const m1Row = db.prepare('SELECT title, body, tags FROM memories WHERE id = ?').get(m1.id)
+  const firstOk = first.ok === true && first.status === 'ready' && first.reason === ''
+    && first.indexed === 3 && first.skipped === 0 && first.removed === 0 && first.pending === 0 && first.total === 3
+    && first.model === 'fake-model' && first.dim === 4
+    && calls === 2 && eq(seen, [2, 1])
+    && stats1.total === 3 && stats1.indexed === 3 && stats1.pending === 0 && stats1.stale === 0
+    && rows1.length === 3 && rows1.every((r) => r.model === 'fake-model' && Number(r.dim) === 4 && r.updated_at === new Date(now1).toISOString())
+    && rows1[0].content_hash === embedIndex.sourceHash(m1Row)
+    && !!vec1 && Math.abs(vec1[2] - 0.25) < 1e-6 && Math.abs(vec1[3] + 0.5) < 1e-6
+
+  calls = 0
+  seen.length = 0
+  const second = await embedIndex.indexPendingEmbeddings(root, svc, { batchSize: 2, now: now1 + 1000 })
+  const secondOk = second.ok === true && second.indexed === 0 && second.skipped === 3
+    && second.removed === 0 && second.pending === 0 && second.total === 3 && calls === 0
+
+  db.prepare('UPDATE memories SET body = ? WHERE id = ?').run('第二条正文已修改', m2.id)
+  const statsStale = embedIndex.getEmbeddingIndexStats(root, { model: svc.model, dim: svc.dim })
+  calls = 0
+  seen.length = 0
+  const third = await embedIndex.indexPendingEmbeddings(root, svc, { batchSize: 2, now: now1 + 2000 })
+  const m2Row = db.prepare('SELECT title, body, tags FROM memories WHERE id = ?').get(m2.id)
+  const row2 = db.prepare('SELECT content_hash, updated_at FROM memory_vectors WHERE memory_id = ?').get(m2.id)
+  const thirdOk = third.ok === true && third.indexed === 1 && third.skipped === 2
+    && third.removed === 0 && third.pending === 0 && third.total === 3
+    && calls === 1 && eq(seen, [1])
+    && statsStale.total === 3 && statsStale.indexed === 2 && statsStale.pending === 0 && statsStale.stale === 1
+    && row2.content_hash === embedIndex.sourceHash(m2Row) && row2.updated_at === new Date(now1 + 2000).toISOString()
+
+  check('首次索引成功与二次无变化跳过、内容变更重算',
+    firstOk && secondOk && thirdOk && hOrder1 === hOrder2 && hOrder1 !== hChanged && decOk && badDec && encThrow,
+    JSON.stringify({ first, calls, seen, second, statsStale, third, decOk, badDec, encThrow }))
+}
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-switch-'))
+  const db = getDb(root)
+  const a1 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '切换甲', body: '切换正文甲', tags: ['s1'], status: 'active' })
+  const a2 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '切换乙', body: '切换正文乙', tags: ['s2'], status: 'active' })
+  const a3 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '切换丙', body: '切换正文丙', tags: ['s3'], status: 'active' })
+  const svcA = await makeReadyService('model-a', 4)
+  const rA = await embedIndex.indexPendingEmbeddings(root, svcA, { batchSize: 2, now: 1700000100000 })
+  const delRes = store.audit.delete(root, a3.id)
+
+  const svcB = await makeReadyService('model-b', 3)
+  const rB = await embedIndex.indexPendingEmbeddings(root, svcB, { batchSize: 2, now: 1700000200000 })
+  const rowsB = db.prepare('SELECT memory_id, model, dim, vector FROM memory_vectors ORDER BY memory_id').all()
+  const sB = embedIndex.getEmbeddingIndexStats(root, { model: 'model-b', dim: 3 })
+  const sOld = embedIndex.getEmbeddingIndexStats(root, { model: 'model-a', dim: 4 })
+
+  const svcB2 = await makeReadyService('model-b', 2)
+  const rB2 = await embedIndex.indexPendingEmbeddings(root, svcB2, { batchSize: 2, now: 1700000300000 })
+  const rowsB2 = db.prepare('SELECT memory_id, model, dim, vector FROM memory_vectors ORDER BY memory_id').all()
+  const sB2 = embedIndex.getEmbeddingIndexStats(root, { model: 'model-b', dim: 2 })
+  const sBDim3 = embedIndex.getEmbeddingIndexStats(root, { model: 'model-b', dim: 3 })
+
+  check('模型/dim 切换清旧重建',
+    rA.ok === true && rA.indexed === 3 && rA.removed === 0 && delRes.ok === true
+    && rB.ok === true && rB.indexed === 2 && rB.skipped === 0 && rB.removed === 1 && rB.pending === 0 && rB.total === 2
+    && rB.model === 'model-b' && rB.dim === 3
+    && rowsB.length === 2 && rowsB.every((r) => r.model === 'model-b' && Number(r.dim) === 3 && embedIndex.decodeVector(r.vector, 3)?.length === 3)
+    && rowsB.every((r) => r.memory_id === a1.id || r.memory_id === a2.id)
+    && sB.total === 2 && sB.indexed === 2 && sB.pending === 0 && sB.stale === 0
+    && sOld.total === 2 && sOld.indexed === 0 && sOld.pending === 0 && sOld.stale === 2
+    && rB2.ok === true && rB2.indexed === 2 && rB2.skipped === 0 && rB2.removed === 0 && rB2.pending === 0 && rB2.total === 2 && rB2.dim === 2
+    && rowsB2.length === 2 && rowsB2.every((r) => r.model === 'model-b' && Number(r.dim) === 2 && embedIndex.decodeVector(r.vector, 2)?.length === 2)
+    && sB2.total === 2 && sB2.indexed === 2 && sB2.pending === 0 && sB2.stale === 0
+    && sBDim3.total === 2 && sBDim3.indexed === 0 && sBDim3.pending === 0 && sBDim3.stale === 2,
+    JSON.stringify({ rA, rB, sB, sOld, rB2, sB2, sBDim3, rowsB: rowsB.map((r) => [r.memory_id, r.model, r.dim]), rowsB2: rowsB2.map((r) => [r.memory_id, r.model, r.dim]) }))
+}
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-fail-'))
+  const f1 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '失败甲', body: '旧正文甲', tags: ['f1'], status: 'active' })
+  const f2 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '失败乙', body: '旧正文乙', tags: ['f2'], status: 'active' })
+  const goodSvc = await makeReadyService('fail-model', 3)
+  const init = await embedIndex.indexPendingEmbeddings(root, goodSvc, { batchSize: 2, now: 1700001000000 })
+  const db = getDb(root)
+  const snapshot = () => db.prepare('SELECT memory_id, model, dim, content_hash, vector FROM memory_vectors ORDER BY memory_id').all()
+    .map((r) => ({ id: Number(r.memory_id), model: r.model, dim: Number(r.dim), hash: r.content_hash, vec: Buffer.from(r.vector).toString('hex') }))
+  const oldRows = snapshot()
+  db.prepare('UPDATE memories SET body = ? WHERE id = ?').run('新正文甲', f1.id)
+  db.prepare('UPDATE memories SET body = ? WHERE id = ?').run('新正文乙', f2.id)
+
+  const disabledSvc = await embeddings.createEmbeddingService({})
+  const notReady = await embedIndex.indexPendingEmbeddings(root, disabledSvc, {})
+  const afterNotReady = snapshot()
+
+  const throwSvc = await makeReadyService('fail-model', 3, async () => { throw new Error('embed-doom') })
+  const rThrow = await embedIndex.indexPendingEmbeddings(root, throwSvc, { batchSize: 2 })
+  const afterThrow = snapshot()
+
+  const badDimSvc = await makeReadyService('fail-model', 3, async (texts) => texts.map(() => [1, 2]))
+  const rBadDim = await embedIndex.indexPendingEmbeddings(root, badDimSvc, { batchSize: 2 })
+  const afterBadDim = snapshot()
+
+  const malformedSvc = {
+    status: 'ready', reason: '', model: 'fail-model', dim: 3,
+    embed: async (texts) => ({ ok: true, vectors: texts.map((t, i) => (i === 0 ? [1, 2, 3] : [NaN, 0, 0])) }),
+  }
+  const rMalformed = await embedIndex.indexPendingEmbeddings(root, malformedSvc, { batchSize: 2 })
+  const afterMalformed = snapshot()
+
+  let seqCalls = 0
+  const partialSvc = {
+    status: 'ready', reason: '', model: 'fail-model', dim: 3,
+    embed: async (texts) => {
+      seqCalls++
+      if (seqCalls === 1) return { ok: true, vectors: texts.map(() => [1, 2, 3]) }
+      return { ok: false, reason: 'batch-2-failed' }
+    },
+  }
+  const rPartial = await embedIndex.indexPendingEmbeddings(root, partialSvc, { batchSize: 1 })
+  const afterPartial = db.prepare('SELECT memory_id, content_hash FROM memory_vectors ORDER BY memory_id').all()
+  const newHash1 = embedIndex.sourceHash(db.prepare('SELECT title, body, tags FROM memories WHERE id = ?').get(f1.id))
+  const newHash2 = embedIndex.sourceHash(db.prepare('SELECT title, body, tags FROM memories WHERE id = ?').get(f2.id))
+
+  check('embed 失败/非法向量/异常保留旧向量且无半写',
+    init.ok === true && init.indexed === 2
+    && notReady.ok === false && notReady.status === 'disabled' && notReady.reason === 'disabled' && eq(afterNotReady, oldRows)
+    && rThrow.ok === false && /embed-failed|embed-doom|embed-threw/.test(rThrow.reason) && rThrow.indexed === 0 && eq(afterThrow, oldRows)
+    && rBadDim.ok === false && rBadDim.reason.includes('invalid-vectors') && rBadDim.indexed === 0 && eq(afterBadDim, oldRows)
+    && rMalformed.ok === false && rMalformed.reason.includes('invalid-vectors') && rMalformed.indexed === 0 && eq(afterMalformed, oldRows)
+    && rPartial.ok === false && rPartial.reason === 'batch-2-failed' && rPartial.indexed === 1
+    && afterPartial.length === 2
+    && afterPartial[0].content_hash === newHash1
+    && afterPartial[1].content_hash === oldRows[1].hash && afterPartial[1].content_hash !== newHash2,
+    JSON.stringify({ init, notReady, rThrow, rBadDim, rMalformed, rPartial, afterPartial }))
+}
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-status-'))
+  const svc = await makeReadyService('vis-model', 2)
+  const active = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '状态甲', body: '状态正文甲', tags: ['v1'], status: 'active' })
+  const pending = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '状态乙', body: '状态正文乙', tags: ['v2'], status: 'pending' })
+  const sleeping = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '状态丙', body: '状态正文丙', tags: ['v3'], status: 'sleeping' })
+  const rejected = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '状态丁', body: '状态正文丁', tags: ['v4'], status: 'rejected' })
+  const deletedSeed = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '状态戊', body: '状态正文戊', tags: ['v5'], status: 'active' })
+  const delSeed = store.audit.delete(root, deletedSeed.id)
+  const db = getDb(root)
+  const r1 = await embedIndex.indexPendingEmbeddings(root, svc, { batchSize: 2, limit: 0, now: 1700002000000 })
+  const ids = db.prepare('SELECT memory_id FROM memory_vectors ORDER BY memory_id').all().map((r) => Number(r.memory_id))
+  const st1 = embedIndex.getEmbeddingIndexStats(root, { model: 'vis-model', dim: 2 })
+
+  const delActive = store.audit.delete(root, active.id)
+  const beforePurgeOne = Number(db.prepare('SELECT COUNT(*) n FROM memory_vectors WHERE memory_id = ?').get(active.id).n)
+  const purgedOne = store.purgeDeleted(root, active.id)
+  const afterPurgeOne = Number(db.prepare('SELECT COUNT(*) n FROM memory_vectors WHERE memory_id = ?').get(active.id).n)
+
+  const delPending = store.audit.delete(root, pending.id)
+  const beforePurgeAll = Number(db.prepare('SELECT COUNT(*) n FROM memory_vectors WHERE memory_id = ?').get(pending.id).n)
+  const purgedAll = store.purgeRecycle(root)
+  const afterPurgeAll = Number(db.prepare('SELECT COUNT(*) n FROM memory_vectors WHERE memory_id = ?').get(pending.id).n)
+
+  const wipeRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-wipe-'))
+  store.writeMemory(wipeRoot, { layer: 'ltm', kind: 'knowledge', title: '整库甲', body: '整库正文甲', tags: ['w1'], status: 'active' })
+  store.writeMemory(wipeRoot, { layer: 'ltm', kind: 'knowledge', title: '整库乙', body: '整库正文乙', tags: ['w2'], status: 'active' })
+  const rw = await embedIndex.indexPendingEmbeddings(wipeRoot, svc, { batchSize: 2 })
+  const wipeDb = getDb(wipeRoot)
+  const vecBeforeWipe = Number(wipeDb.prepare('SELECT COUNT(*) n FROM memory_vectors').get().n)
+  const wiped = retention.wipeAll(wipeRoot)
+  const vecAfterWipe = Number(wipeDb.prepare('SELECT COUNT(*) n FROM memory_vectors').get().n)
+
+  const limRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-limit-'))
+  const limWords = [
+    ['alpha', 'amber', 'april', 'azure', 'arrow'],
+    ['bravo', 'brick', 'bloom', 'badge', 'brook'],
+    ['charlie', 'coral', 'cedar', 'cloud', 'crisp'],
+    ['delta', 'daisy', 'drift', 'drape', 'dunes'],
+    ['echo', 'ember', 'eagle', 'earth', 'elbow'],
+  ]
+  const limIds = limWords.map((words) => store.writeMemory(limRoot, {
+    layer: 'ltm', kind: 'knowledge', title: `limit ${words.join(' ')}`, body: `unique ${words.join(' ')}`, tags: words, status: 'active',
+  }).id)
+  const limDb = getDb(limRoot)
+  let limCalls = 0
+  const limSeen = []
+  const limSvc = await makeReadyService('lim-model', 2, async (texts) => {
+    limCalls++
+    limSeen.push(texts.length)
+    return texts.map(() => [1, 2])
+  })
+  const lim1 = await embedIndex.indexPendingEmbeddings(limRoot, limSvc, { batchSize: 2, limit: 3, now: 1700003000000 })
+  const limStats1 = embedIndex.getEmbeddingIndexStats(limRoot, { model: 'lim-model', dim: 2 })
+  const limRows1 = Number(limDb.prepare('SELECT COUNT(*) n FROM memory_vectors').get().n)
+  const limCalls1 = limCalls
+  const limSeen1 = [...limSeen]
+  limCalls = 0
+  limSeen.length = 0
+  const lim2 = await embedIndex.indexPendingEmbeddings(limRoot, limSvc, { batchSize: 2, now: 1700003100000 })
+  const limStats2 = embedIndex.getEmbeddingIndexStats(limRoot, { model: 'lim-model', dim: 2 })
+  const removedOne = embedIndex.removeMemoryVectors(limRoot, limIds[0])
+  const afterRemoveOne = Number(limDb.prepare('SELECT COUNT(*) n FROM memory_vectors').get().n)
+  const cleared = embedIndex.clearEmbeddingVectors(limRoot)
+  const afterClear = Number(limDb.prepare('SELECT COUNT(*) n FROM memory_vectors').get().n)
+  const badStats = embedIndex.getEmbeddingIndexStats(null, { model: 'x', dim: 2 })
+
+  check('deleted/rejected 不索引且 purge/wipe 清向量、limit/batch 与 stats 统计正确',
+    r1.ok === true && r1.indexed === 3 && r1.skipped === 0 && r1.removed === 0 && r1.pending === 0 && r1.total === 3
+    && delSeed.ok === true && eq(ids, [active.id, pending.id, sleeping.id]) && !ids.includes(rejected.id) && !ids.includes(deletedSeed.id)
+    && st1.total === 3 && st1.indexed === 3 && st1.pending === 0 && st1.stale === 0
+    && delActive.ok === true && beforePurgeOne === 1 && purgedOne.ok === true && afterPurgeOne === 0
+    && delPending.ok === true && beforePurgeAll === 1 && purgedAll.ok === true && afterPurgeAll === 0
+    && rw.ok === true && rw.indexed === 2 && vecBeforeWipe === 2 && wiped.ok === true && vecAfterWipe === 0
+    && lim1.ok === true && lim1.indexed === 3 && lim1.skipped === 0 && lim1.removed === 0 && lim1.pending === 2 && lim1.total === 5
+    && lim1.model === 'lim-model' && lim1.dim === 2 && limCalls1 === 2 && eq(limSeen1, [2, 1]) && limRows1 === 3
+    && limStats1.total === 5 && limStats1.indexed === 3 && limStats1.pending === 2 && limStats1.stale === 0
+    && lim2.ok === true && lim2.indexed === 2 && lim2.skipped === 3 && lim2.removed === 0 && lim2.pending === 0 && lim2.total === 5
+    && limCalls === 1 && eq(limSeen, [2])
+    && limStats2.total === 5 && limStats2.indexed === 5 && limStats2.pending === 0 && limStats2.stale === 0
+    && removedOne.ok === true && removedOne.removed === 1 && afterRemoveOne === 4
+    && cleared.ok === true && cleared.removed === 4 && afterClear === 0
+    && badStats.total === 0 && badStats.indexed === 0 && badStats.pending === 0 && badStats.stale === 0
+    && badStats.model === 'x' && badStats.dim === 2,
+    JSON.stringify({
+      r1, ids, st1, beforePurgeOne, afterPurgeOne, beforePurgeAll, afterPurgeAll,
+      rw, vecBeforeWipe, vecAfterWipe, lim1, limCalls1, limSeen1, limRows1, limStats1, lim2, limCalls, limSeen, limStats2,
+      removedOne, afterRemoveOne, cleared, afterClear, badStats,
+    }))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

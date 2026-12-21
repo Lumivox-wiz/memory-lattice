@@ -241,6 +241,12 @@ const cases = [
   { name: 'embedding 缺 provider 不提前回退', file: 'lib/embeddings.js', from: "  if (!norm.provider) return make('unavailable', 'missing-provider')", to: "  if (false) return make('unavailable', 'missing-provider')", expect: 'Embedding 缺 provider/modelPath 与 loader 失败/抛错安全回退' },
   { name: 'embedding 向量维度校验被去掉', file: 'lib/embeddings.js', from: "    if (row.length !== dim) return 'vector-dim-mismatch'", to: "    if (false) return 'vector-dim-mismatch'", expect: 'Embedding 注入假 provider 时 ready、维度校验与超时/非法向量回退' },
   { name: 'embedding 空 texts 仍调用 provider', file: 'lib/embeddings.js', from: "      if (texts.length === 0) return { ok: true, vectors: [] }", to: "      if (false) return { ok: true, vectors: [] }", expect: 'Embedding 空 texts 不调用 provider 且快速返回空向量' },
+  // T1.2 向量表迁移与增量索引
+  { name: 'memory_vectors 外键级联被移除', file: 'lib/db.js', from: 'memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,', to: 'memory_id INTEGER PRIMARY KEY REFERENCES memories(id),', expect: '旧库自动建表且已有记忆保留' },
+  { name: '增量索引每次都重算（跳过逻辑失效）', file: 'lib/embed-index.js', from: 'if (row && String(row.model) === model && Number(row.dim) === dim && String(row.content_hash) === sourceHash(mem)) {', to: 'if (false) {', expect: '首次索引成功与二次无变化跳过' },
+  { name: '模型切换时旧 model 不清除（rows 残留旧模型）', file: 'lib/embed-index.js', from: 'model = excluded.model,', to: 'model = model,', expect: '模型/dim 切换清旧重建' },
+  { name: '索引失败也返回 ok:true', file: 'lib/embed-index.js', from: '    ok: false,\n    status,', to: '    ok: true,\n    status,', expect: 'embed 失败/非法向量/异常保留旧向量且无半写' },
+  { name: '索引范围把 rejected 也算进去', file: 'lib/embed-index.js', from: "const INDEXABLE_WHERE = `deleted_at IS NULL AND status IN ('active','pending','sleeping')`", to: "const INDEXABLE_WHERE = `deleted_at IS NULL AND status IN ('active','pending','sleeping','rejected')`", expect: 'deleted/rejected 不索引且 purge/wipe 清向量' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
