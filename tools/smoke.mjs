@@ -19,6 +19,7 @@ import * as backup from '../lib/backup.js'
 import * as retention from '../lib/retention.js'
 import { redactSensitive } from '../lib/safety.js'
 import * as embeddings from '../lib/embeddings.js'
+import * as embeddingsLocal from '../lib/embeddings-local.js'
 import * as embedIndex from '../lib/embed-index.js'
 import { createEmbeddingRuntime } from '../lib/embedding-runtime.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
@@ -2944,7 +2945,7 @@ console.log('\n[25] T1.1 embedding abstraction')
     noProvider.status === 'unavailable' && noProvider.reason === 'missing-provider'
     && noPath.status === 'unavailable' && noPath.reason === 'missing-model-path'
     && failCalls === 0
-    && defaultLoaderSvc.status === 'unavailable' && defaultLoaderSvc.reason === 'provider-not-installed'
+    && defaultLoaderSvc.status === 'unavailable' && defaultLoaderSvc.reason === 'model-path-missing'
     && loaderFail.status === 'unavailable' && loaderFail.reason === 'boom-not-ok'
     && loaderThrow.status === 'unavailable' && loaderThrow.reason.includes('loader-crashed')
     && loaderSyncThrow.status === 'unavailable' && loaderSyncThrow.reason.includes('sync-crash')
@@ -3769,6 +3770,324 @@ console.log('\n[28] T1.3b embedding runtime & plugin wiring')
       }))
   } finally {
     try { closeDb(root); rmSync(root, { recursive: true, force: true }) } catch {}
+  }
+}
+
+// ============ 29. T1.4 可选本地 Embedding 后端适配 ============
+console.log('\n[29] T1.4 optional local embedding adapter')
+{
+  const mkModel = (tag, { hidden = 4, hiddenRaw = null, configRaw = null, tokenizer = true, onnx = ['model.onnx'], onnxDir = true } = {}) => {
+    const dir = mkdtempSync(path.join(tmpdir(), `memory-lattice-t14-${tag}-`))
+    if (configRaw !== null) writeFileSync(path.join(dir, 'config.json'), configRaw)
+    else if (hiddenRaw !== null) writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ hidden_size: hiddenRaw }))
+    else writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ hidden_size: hidden }))
+    if (tokenizer) writeFileSync(path.join(dir, 'tokenizer.json'), '{}')
+    if (onnxDir) {
+      mkdirSync(path.join(dir, 'onnx'), { recursive: true })
+      for (const f of onnx) writeFileSync(path.join(dir, 'onnx', f), 'x')
+    }
+    return dir
+  }
+  const makeFakeModule = (opts = {}) => {
+    const state = { pipelineCalls: 0, extractorCalls: 0, args: null, extractArg: null, env: { allowRemoteModels: true, allowLocalModels: false } }
+    const outputFor = opts.outputFor || ((texts) => ({ tolist: () => texts.map(() => [1, 0, 0, 0]) }))
+    const mod = {
+      env: state.env,
+      pipeline: async (task, modelPathArg, pipelineOpts) => {
+        state.pipelineCalls++
+        state.args = { task, modelPathArg, pipelineOpts }
+        return async (texts, extractOpts) => {
+          state.extractorCalls++
+          state.extractArg = extractOpts
+          return outputFor(texts)
+        }
+      },
+    }
+    return { mod, state }
+  }
+
+  let thrown1 = false
+  const spyImport = async () => { throw new Error('should-not-import') }
+  const run1 = async (cfg, options = { importModule: spyImport }) => {
+    try { return await embeddingsLocal.loadLocalProvider(cfg, options) } catch (e) { thrown1 = true; return { ok: true, reason: 'threw' } }
+  }
+  const notDirBase = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t14-notdir-'))
+  const notDirFile = path.join(notDirBase, 'plain.txt')
+  writeFileSync(notDirFile, 'x')
+  const g1Cases = [
+    await run1({}),
+    await run1({ modelPath: path.join(tmpdir(), 'memory-lattice-t14-definitely-missing') }),
+    await run1({ modelPath: notDirFile }),
+    await run1({ modelPath: mkModel('miss-tokenizer', { tokenizer: false }) }),
+    await run1({ modelPath: mkModel('miss-onnx', { onnxDir: false }) }),
+    await run1({ modelPath: mkModel('miss-onnx-file', { onnx: [] }) }),
+    await run1({ modelPath: mkModel('bad-config-json', { configRaw: '{bad' }) }),
+    await run1({ modelPath: mkModel('bad-config-dim0', { hiddenRaw: 0 }) }),
+    await run1({ modelPath: mkModel('bad-config-dim-float', { hiddenRaw: 2.5 }) }),
+  ]
+  const reasons1 = g1Cases.map((r) => r && r.reason)
+  check('本地适配器：缺路径/非目录/缺文件/config 无效明确失败且不抛',
+    !thrown1
+    && g1Cases.every((r) => r && r.ok === false)
+    && eq(reasons1, [
+      'model-path-missing', 'model-path-missing', 'model-path-not-directory',
+      'model-files-missing', 'model-files-missing', 'model-files-missing',
+      'model-config-invalid', 'model-config-invalid', 'model-config-invalid',
+    ]),
+    JSON.stringify({ thrown1, reasons1 }))
+
+  let thrown2 = false
+  const safeLoad2 = async (cfg, options) => {
+    try { return await embeddingsLocal.loadLocalProvider(cfg, options) } catch (e) { thrown2 = true; return { ok: true, reason: 'threw' } }
+  }
+  const validDir2 = mkModel('pkg-missing', { hidden: 4 })
+  const notFoundWithCode = await safeLoad2({ modelPath: validDir2 }, {
+    importModule: async () => {
+      const e = new Error("Cannot find package '@huggingface/transformers'")
+      e.code = 'ERR_MODULE_NOT_FOUND'
+      throw e
+    },
+  })
+  const notFoundByMsg = await safeLoad2({ modelPath: validDir2 }, {
+    importModule: async () => { throw new Error("Cannot find package '@huggingface/transformers'") },
+  })
+  const importCrash = await safeLoad2({ modelPath: validDir2 }, {
+    importModule: async () => { throw new Error('import-crashed') },
+  })
+  const noPipeline = await safeLoad2({ modelPath: validDir2 }, {
+    importModule: async () => ({ env: {} }),
+  })
+  check('本地适配器：可选包缺失返回 optional-package-missing、其他加载错误安全返回',
+    !thrown2
+    && notFoundWithCode.ok === false && notFoundWithCode.reason === 'optional-package-missing'
+    && notFoundByMsg.ok === false && notFoundByMsg.reason === 'optional-package-missing'
+    && importCrash.ok === false && String(importCrash.reason).startsWith('local-backend-unavailable:') && String(importCrash.reason).includes('import-crashed')
+    && noPipeline.ok === false && String(noPipeline.reason).startsWith('local-backend-unavailable:'),
+    JSON.stringify({ thrown2, notFoundWithCode, notFoundByMsg, importCrash, noPipeline }))
+
+  const dir3 = mkModel('lazy', { hidden: 6 })
+  const fake3 = makeFakeModule({ outputFor: (texts) => ({ tolist: () => texts.map(() => [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]) }) })
+  const importNames3 = []
+  const loaded3 = await embeddingsLocal.loadLocalProvider(
+    { modelPath: dir3, model: 'bge-test' },
+    { importModule: async (name) => { importNames3.push(name); return fake3.mod } },
+  )
+  const lazyBefore = fake3.state.pipelineCalls === 0
+  const eb3 = loaded3.ok ? loaded3.embedder : null
+  let v3a = null, v3b = null, v3c = null
+  if (eb3) {
+    const [ra, rb] = await Promise.all([eb3.embed(['文本一']), eb3.embed(['文本二'])])
+    v3a = ra
+    v3b = rb
+    v3c = await eb3.embed(['文本三'])
+  }
+  const dir3b = mkModel('fallback-name', { hidden: 2 })
+  const fake3b = makeFakeModule({ outputFor: (texts) => texts.map(() => [1, 2]) })
+  const loaded3b = await embeddingsLocal.loadLocalProvider(
+    { modelPath: dir3b },
+    { importModule: async () => fake3b.mod },
+  )
+  const fallbackName = loaded3b.ok ? loaded3b.embedder.model : ''
+  const dirName3b = path.basename(dir3b)
+  check('本地适配器：注入假模块读取 dim 与模型名、懒加载 pipeline 仅一次',
+    loaded3.ok === true && !!eb3
+    && eb3.id === 'local-transformers' && eb3.model === 'bge-test' && eb3.dim === 6
+    && lazyBefore
+    && eq(importNames3, ['@huggingface/transformers'])
+    && fake3.state.pipelineCalls === 1 && fake3.state.extractorCalls === 3
+    && fake3.state.args?.task === 'feature-extraction'
+    && fake3.state.args?.modelPathArg === dir3
+    && eq(fake3.state.extractArg, { pooling: 'mean', normalize: true })
+    && eq(v3a, [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]])
+    && eq(v3b, [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]])
+    && eq(v3c, [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]])
+    && loaded3b.ok === true && loaded3b.embedder.dim === 2 && fallbackName === dirName3b,
+    JSON.stringify({
+      loadedOk: loaded3.ok, lazyBefore, importNames3,
+      pipelineCalls: fake3.state.pipelineCalls, extractorCalls: fake3.state.extractorCalls,
+      fallbackName, dirName3b,
+    }))
+
+  const dir4 = mkModel('formats', { hidden: 3 })
+  let mode4 = 'tolist'
+  const formatOutput = (texts) => {
+    if (mode4 === 'tolist') return { tolist: () => texts.map(() => [0.25, 0.5, 0.75]) }
+    if (mode4 === 'toList') return { toList: () => texts.map(() => [0.1, 0.2, 0.3]) }
+    if (mode4 === 'array') return texts.map(() => [1, 2, 3])
+    if (mode4 === 'bad-dim') return texts.map(() => [1, 2])
+    if (mode4 === 'bad-count') return texts.slice(0, 1).map(() => [1, 2, 3])
+    if (mode4 === 'bad-num') return texts.map(() => [1, 'x', 3])
+    if (mode4 === 'bad-shape') return 42
+    return []
+  }
+  const fake4 = makeFakeModule({ outputFor: formatOutput })
+  const loaded4 = await embeddingsLocal.loadLocalProvider(
+    { modelPath: dir4, model: 'fmt-model' },
+    { importModule: async () => fake4.mod },
+  )
+  const eb4 = loaded4.ok ? loaded4.embedder : null
+  const runEmbed4 = async (texts) => {
+    try { return { ok: true, vectors: await eb4.embed(texts) } } catch (e) { return { ok: false, error: e && e.message ? e.message : String(e) } }
+  }
+  const r4 = {}
+  if (eb4) {
+    mode4 = 'tolist'; r4.tolist = await runEmbed4(['a', 'b'])
+    mode4 = 'toList'; r4.toList = await runEmbed4(['a'])
+    mode4 = 'array'; r4.array = await runEmbed4(['a', 'b'])
+    mode4 = 'bad-dim'; r4.badDim = await runEmbed4(['a'])
+    mode4 = 'bad-count'; r4.badCount = await runEmbed4(['a', 'b'])
+    mode4 = 'bad-num'; r4.badNum = await runEmbed4(['a'])
+    mode4 = 'bad-shape'; r4.badShape = await runEmbed4(['a'])
+  }
+  const svc4 = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'fmt-model', embeddingModelPath: dir4 },
+    { loadProvider: () => embeddingsLocal.loadLocalProvider({ modelPath: dir4, model: 'fmt-model' }, { importModule: async () => fake4.mod }) },
+  )
+  mode4 = 'array'
+  const svcRes4ok = await svc4.embed(['svc-a', 'svc-b'])
+  mode4 = 'bad-dim'
+  const svcRes4bad = await svc4.embed(['svc-a'])
+  check('本地适配器：输出 tolist/toList/数组归一、维度校验与错误抛给 service',
+    loaded4.ok === true && !!eb4
+    && r4.tolist?.ok === true && eq(r4.tolist.vectors, [[0.25, 0.5, 0.75], [0.25, 0.5, 0.75]])
+    && r4.toList?.ok === true && eq(r4.toList.vectors, [[0.1, 0.2, 0.3]])
+    && r4.array?.ok === true && eq(r4.array.vectors, [[1, 2, 3], [1, 2, 3]])
+    && r4.badDim?.ok === false && String(r4.badDim.error).includes('local-embed-dim-mismatch')
+    && r4.badCount?.ok === false && String(r4.badCount.error).includes('local-embed-count-mismatch')
+    && r4.badNum?.ok === false && String(r4.badNum.error).includes('local-embed-not-numeric')
+    && r4.badShape?.ok === false && String(r4.badShape.error).includes('local-embed-output-invalid')
+    && svc4.status === 'ready' && svc4.dim === 3
+    && svcRes4ok.ok === true && eq(svcRes4ok.vectors, [[1, 2, 3], [1, 2, 3]])
+    && svcRes4bad.ok === false && String(svcRes4bad.reason).includes('local-embed-dim-mismatch'),
+    JSON.stringify({ loadedOk: loaded4.ok, r4, svcStatus: svc4.status, svcRes4ok, svcRes4bad }))
+
+  const dir5plain = mkModel('plain-onnx', { hidden: 4, onnx: ['model.onnx'] })
+  const fake5plain = makeFakeModule({ outputFor: (texts) => texts.map(() => [0, 0, 0, 0]) })
+  const loaded5plain = await embeddingsLocal.loadLocalProvider(
+    { modelPath: dir5plain },
+    { importModule: async () => fake5plain.mod },
+  )
+  const envPlainAfter = { ...fake5plain.mod.env }
+  if (loaded5plain.ok) await loaded5plain.embedder.embed(['x'])
+  const optsPlain = fake5plain.state.args?.pipelineOpts
+  const dir5quant = mkModel('quant-onnx', { hidden: 4, onnx: ['model_quantized.onnx'] })
+  const fake5quant = makeFakeModule({ outputFor: (texts) => texts.map(() => [0, 0, 0, 0]) })
+  const loaded5quant = await embeddingsLocal.loadLocalProvider(
+    { modelPath: dir5quant },
+    { importModule: async () => fake5quant.mod },
+  )
+  const envQuantAfter = { ...fake5quant.mod.env }
+  if (loaded5quant.ok) await loaded5quant.embedder.embed(['x'])
+  const optsQuant = fake5quant.state.args?.pipelineOpts
+  check('本地适配器：禁用远程下载并按量化文件选择 dtype',
+    loaded5plain.ok === true && loaded5quant.ok === true
+    && envPlainAfter.allowRemoteModels === false && envPlainAfter.allowLocalModels === true
+    && envQuantAfter.allowRemoteModels === false && envQuantAfter.allowLocalModels === true
+    && !!optsPlain && optsPlain.dtype === undefined
+    && !!optsQuant && optsQuant.dtype === 'q8'
+    && fake5plain.state.args?.task === 'feature-extraction'
+    && fake5plain.state.args?.modelPathArg === dir5plain
+    && fake5quant.state.args?.modelPathArg === dir5quant,
+    JSON.stringify({
+      loadedPlain: loaded5plain.ok, loadedQuant: loaded5quant.ok,
+      envPlainAfter, envQuantAfter, optsPlain, optsQuant,
+    }))
+
+  const embSrc = readFileSync(new URL('../lib/embeddings.js', import.meta.url), 'utf8')
+  const nonLocalSvc = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'cloud', embeddingModelPath: '/nope' },
+  )
+  const localMissingSvc = await embeddings.createEmbeddingService(
+    { embeddingEnabled: true, embeddingProvider: 'local', embeddingModelPath: path.join(tmpdir(), `memory-lattice-t14-default-missing-${process.pid}`) },
+  )
+  const routeSourceOk = embSrc.includes("if (cfg.provider !== 'local') return { ok: false, reason: 'provider-not-installed' }")
+    && embSrc.includes("await import('./embeddings-local.js')")
+    && embSrc.includes('local-loader-failed:')
+  check('默认 loader 仅 provider=local 走本地适配器、非 local 保持 provider-not-installed',
+    nonLocalSvc.status === 'unavailable' && nonLocalSvc.reason === 'provider-not-installed'
+    && localMissingSvc.status === 'unavailable' && localMissingSvc.reason === 'model-path-missing'
+    && routeSourceOk,
+    JSON.stringify({ nonLocal: nonLocalSvc.reason, localMissing: localMissingSvc.reason, routeSourceOk }))
+
+  const root7 = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t14-runtime-'))
+  let runtime7 = null
+  try {
+    const doc7 = store.writeMemory(root7, {
+      layer: 'ltm', kind: 'knowledge', title: '本地适配回退条目', body: '本地适配回退字面检索正文', tags: ['t14'], status: 'active',
+    })
+    let refreshThrew = false
+    runtime7 = createEmbeddingRuntime({
+      getConfig: () => ({
+        embeddingEnabled: true,
+        embeddingProvider: 'local',
+        embeddingModel: 'bge-local',
+        embeddingModelPath: path.join(tmpdir(), `memory-lattice-t14-rt-missing-${process.pid}`),
+      }),
+      getRoot: () => root7,
+    })
+    let st7 = null
+    try { st7 = await runtime7.refresh() } catch { refreshThrew = true }
+    const emb7 = await runtime7.embedQuery('本地适配查询')
+    const opts7 = { layers: ['ltm'], vector: false, minScore: 0 }
+    const rtHits7 = await runtime7.search('本地适配回退字面检索', { ...opts7, root: root7 })
+    const directHits7 = store.search(root7, '本地适配回退字面检索', opts7)
+    const idx7 = await runtime7.ensureIndex({ limit: 0, batchSize: 16 })
+    check('embedding runtime 在本地适配器缺路径时安全回退且不抛',
+      !refreshThrew
+      && st7 && st7.enabled === true && st7.status === 'unavailable' && st7.reason === 'model-path-missing'
+      && emb7.ok === false && emb7.reason === 'model-path-missing'
+      && eq(rtHits7, directHits7) && rtHits7.some((h) => h.id === doc7.id)
+      && idx7.ok === false && idx7.status === 'unavailable' && idx7.reason === 'model-path-missing',
+      JSON.stringify({ refreshThrew, st7, emb7, rtLen: rtHits7.length, directLen: directHits7.length, idx7 }))
+  } finally {
+    try { runtime7?.dispose() } catch {}
+    try { closeDb(root7); rmSync(root7, { recursive: true, force: true }) } catch {}
+  }
+
+  const root8 = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t14-timeout-'))
+  let runtime8 = null
+  try {
+    const captured = []
+    const mkSvc8 = (cfg, optsArg) => {
+      captured.push({ cfg, opts: optsArg })
+      return {
+        status: 'ready', enabled: true, reason: '', model: cfg.embeddingModel, dim: 2,
+        embed: async (texts) => ({ ok: true, vectors: texts.map(() => [1, 0]) }),
+      }
+    }
+    runtime8 = createEmbeddingRuntime({
+      getConfig: () => ({ embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'slow-local', embeddingModelPath: '/rt/local' }),
+      getRoot: () => root8,
+      createService: async (cfg, optsArg) => mkSvc8(cfg, optsArg),
+    })
+    const st8default = await runtime8.refresh()
+    const emb8default = await runtime8.embedQuery('查询')
+    runtime8.dispose()
+    const capturedDefault = captured[captured.length - 1]
+    captured.length = 0
+    runtime8 = createEmbeddingRuntime({
+      getConfig: () => ({ embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'slow-local', embeddingModelPath: '/rt/local' }),
+      getRoot: () => root8,
+      timeoutMs: 25,
+      createService: async (cfg, optsArg) => mkSvc8(cfg, optsArg),
+    })
+    await runtime8.refresh()
+    const emb8explicit = await runtime8.embedQuery('查询')
+    const capturedExplicit = captured[captured.length - 1]
+    check('embedding runtime 创建/查询超时分离且显式 timeoutMs 兼容',
+      st8default.status === 'ready' && emb8default.ok === true
+      && capturedDefault?.opts?.timeoutMs === 5000
+      && capturedDefault?.opts?.embedTimeoutMs === 60000
+      && emb8explicit.ok === true
+      && capturedExplicit?.opts?.timeoutMs === 25
+      && capturedExplicit?.opts?.embedTimeoutMs === 25,
+      JSON.stringify({
+        st8default, emb8default, capturedDefault: capturedDefault?.opts,
+        emb8explicit, capturedExplicit: capturedExplicit?.opts,
+      }))
+  } finally {
+    try { runtime8?.dispose() } catch {}
+    try { closeDb(root8); rmSync(root8, { recursive: true, force: true }) } catch {}
   }
 }
 

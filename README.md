@@ -83,6 +83,41 @@ pwsh -File deploy.ps1          # 拷贝进 profile + 注册 bundle（DSH_HOME �
 
 然后**完全退出 DSH Desktop（含托盘）再启动**——客户端 bundle 按 URL 缓存在内存里，热重载换不掉。启动后：设置 → 「忆枢记忆」、侧栏底部 🧠 入口。
 
+## 可选本地 embedding（手动安装）
+
+默认关闭，默认零第三方运行时依赖，不联网、不自动安装、不自动下载模型；不开启时保持现有检索路径。只有你自行决定启用时，才需要手动准备以下两项：
+
+1. **可选运行时包**：在你选定的目录自行安装 `@huggingface/transformers`（安装体积约数百 MB；**不写入本插件核心依赖**，也不会随插件安装）。
+2. **本地模型目录**：自行下载并放置模型文件，推荐 `bge-small-zh-v1.5` 的 ONNX 量化版（约 24MB）。目录需包含：
+
+   ```
+   <model-dir>/
+     config.json              # 含 hidden_size 字段
+     tokenizer.json
+     onnx/
+       model_quantized.onnx   # 推荐；存在时自动按 q8 选择
+       或至少一个 .onnx 文件
+   ```
+
+在插件设置中配置：
+
+| 配置项 | 值 |
+|---|---|
+| `embeddingEnabled` | `true`（默认 `false`） |
+| `embeddingProvider` | `local` |
+| `embeddingModel` | 模型名称（可选，缺省用目录名） |
+| `embeddingModelPath` | 本地模型目录路径 |
+
+边界与回退：
+
+- 强制关闭远程模型下载（`env.allowRemoteModels = false`），不接云端、不上传记忆内容。
+- 缺包、缺模型目录或文件、配置非法、加载或推理失败时，自动安全回退到现有检索，不阻塞也不抛错。
+- 手动检测（不会联网、不会自动安装或下载）：
+  ```sh
+  node tools/embed-smoke.mjs <模型目录>
+  ```
+- **真实模型的效果、延迟与内存尚未实测**，这里不做效果承诺；请以 `embed-smoke.mjs` 的本地实测结果为准。
+
 ## 界面语言
 
 忆枢内置**简体中文**与 **English** 两套完整界面，默认跟随 DSH 宿主语言。
@@ -278,8 +313,8 @@ BM25 是字面匹配，「换个说法就召回不到」是结构性死角。两
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 508 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（203 条）
+npm test               # 516 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（211 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 
@@ -322,7 +357,7 @@ docs/screenshots/       README 用的截图
 
 ## 已知未做
 
-1. **还没有真正的 embedding**。现在是三条召回通道：① BM25 字面；② **本地共现向量**（`vectorRecall`，默认开）——靠「常在同一语境出现」把字面不沾边、但语境相近的条目拉到一起；③ **LLM 查询扩写**（`semanticRecall`，默认关、需配 Provider）——把这句话改写成几条近义/上位短语，各查一遍再合并。都够用，但都建立在**本库语料**上：换个完全没交集的说法还是会漏。要彻底解决得接 embedding 模型，两条路的代价不同：用**本地**模型（如 bge-small-zh，约 23MB）下载后完全离线推理、**记忆内容不出站**，代价是引入一个真正的第三方运行时依赖（不再是「只依赖 DSH 自家包」）；接云端 embedding 才是真正的出站，与「零出站」承诺直接冲突。两条都还没做。当前已完成 embedding 抽象层、配置默认值与安全回退、`memory_vectors` 向量表与增量索引层、混合检索核心与合成评测，并已完成插件入口接线（`memory_recall` / 自动注入 / API 与后台增量索引）；真实本地模型仍待 T1.4。
+1. **真实的 embedding 仍需手动准备，端到端实测尚未完成**。现在是三条召回通道：① BM25 字面；② **本地共现向量**（`vectorRecall`，默认开）——靠「常在同一语境出现」把字面不沾边、但语境相近的条目拉到一起；③ **LLM 查询扩写**（`semanticRecall`，默认关、需配 Provider）——把这句话改写成几条近义/上位短语，各查一遍再合并。都够用，但都建立在**本库语料**上：换个完全没交集的说法还是会漏。要彻底解决得接 embedding 模型，两条路的代价不同：用**本地**模型（如 bge-small-zh，约 23MB）下载后完全离线推理、**记忆内容不出站**，代价是引入一个真正的第三方运行时依赖（不再是「只依赖 DSH 自家包」）；接云端 embedding 才是真正的出站，与「零出站」承诺直接冲突。当前已完成 embedding 抽象层、配置默认值与安全回退、`memory_vectors` 向量表与增量索引层、混合检索核心与合成评测、插件入口接线（`memory_recall` / 自动注入 / API 与后台增量索引），以及**可选本地适配器与手动检查脚本**（见上文「可选本地 embedding（手动安装）」）；云端 embedding 仍未做，**真实本地模型的效果、延迟与内存实测/验证仍待完成**。
 2. **多设备同步目前是单向的**。已经能走通：把库目录（环境变量 `MEMORY_LATTICE_DIR`）放到同步盘目录、并在同步工具里排除 `*.db` / `*-wal` / `*-shm`，开启自动定时备份后 `backups/` 里的备份文件会自动同步出去；另一台机器在「导入 / 迁移」里点**「从备份目录导入」**挑最新一份导进来（增量与加密都支持）。没做的是**自动双向**：冲突合并、后台推送、双向对账都没做，也不打算自己造同步协议 —— 生态里已有 `dsh-backup-sync`（带基线的三方合并）与 `dsh-webdav-sync`（WebDAV 多机一致），但它们同步的是 DSH profile 目录，而本插件的库在 `$DSH_HOME/memory-lattice/`（profile 之外），覆盖不到。
    ⚠️ **别直接用同步盘搬 `memory-lattice.db`**：同目录还有 `-wal` / `-shm`，它们会被独立同步、顺序不可控，搬过去会损坏数据库。**同步导出文件（`backups/`），库文件留各机本地。**
 

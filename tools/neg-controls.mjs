@@ -259,6 +259,15 @@ const cases = [
   { name: 'embedding runtime 配置切换不重建服务', file: 'lib/embedding-runtime.js', from: "const key = norm.enabled ? JSON.stringify([norm.provider, norm.model, norm.modelPath]) : 'disabled'", to: "const key = norm.enabled ? 'enabled' : 'disabled'", expect: 'embedding runtime 配置切换重建、失败/超时/非法向量回退与 dispose' },
   { name: '插件自动注入不再校验 runtime ready 与向量 model/dim', file: 'index.js', from: "if (rt && rt.status === 'ready' && qe && qe.model === rt.model && qe.dim === rt.dim) {", to: 'if (qe) {', expect: 'index.js 静态接线：refresh/ensureIndex、查询向量快照、注入校验、recall/定时器/API' },
   { name: 'API /search 调用 searchWithEmbedding 不再 await', file: 'lib/api.js', from: '? await deps.searchWithEmbedding(root, query, { limit })', to: '? deps.searchWithEmbedding(root, query, { limit })', expect: 'API /search 兼容：searchWithEmbedding await 分支与同步回退、响应与鉴权不变' },
+  // T1.4 可选本地 Embedding 适配（第 29 节 8 条守卫各配一条负向控制）
+  { name: '本地适配器 config 维度校验失效（非法 hidden_size 仍继续）', file: 'lib/embeddings-local.js', from: "if (!Number.isInteger(dim) || dim <= 0) return { ok: false, reason: 'model-config-invalid' }", to: "if (false) return { ok: false, reason: 'model-config-invalid' }", expect: '本地适配器：缺路径/非目录/缺文件/config 无效明确失败且不抛' },
+  { name: '可选包缺失识别失效（错误不再归为 optional-package-missing）', file: 'lib/embeddings-local.js', from: "if (isModuleNotFound(e)) return { ok: false, reason: 'optional-package-missing' }", to: "if (false) return { ok: false, reason: 'optional-package-missing' }", expect: '本地适配器：可选包缺失返回 optional-package-missing、其他加载错误安全返回' },
+  { name: '本地适配器 pipeline 缓存失效（重复加载）', file: 'lib/embeddings-local.js', from: 'if (!pipelinePromise) {', to: 'if (true) {', expect: '本地适配器：注入假模块读取 dim 与模型名、懒加载 pipeline 仅一次' },
+  { name: '本地适配器输出维度校验失效（错维度向量未报错）', file: 'lib/embeddings-local.js', from: "if (row.length !== dim) throw new Error('local-embed-dim-mismatch')", to: "if (false) throw new Error('local-embed-dim-mismatch')", expect: '本地适配器：输出 tolist/toList/数组归一、维度校验与错误抛给 service' },
+  { name: '本地适配器未禁用远程模型下载', file: 'lib/embeddings-local.js', from: 'mod.env.allowRemoteModels = false', to: 'mod.env.allowRemoteModels = true', expect: '本地适配器：禁用远程下载并按量化文件选择 dtype' },
+  { name: '默认 loader 非 local 分支失效（cloud 也走本地适配器）', file: 'lib/embeddings.js', from: "if (cfg.provider !== 'local') return { ok: false, reason: 'provider-not-installed' }", to: "if (false) return { ok: false, reason: 'provider-not-installed' }", expect: '默认 loader 仅 provider=local 走本地适配器、非 local 保持 provider-not-installed' },
+  { name: 'runtime 本地适配器缺路径原因丢失（回退状态不明确）', file: 'lib/embedding-runtime.js', from: "const rawReason = typeof svc.reason === 'string' ? svc.reason : ''", to: "const rawReason = ''", expect: 'embedding runtime 在本地适配器缺路径时安全回退且不抛' },
+  { name: 'runtime 创建/查询超时不再分离（默认查询超时退化）', file: 'lib/embedding-runtime.js', from: ': (hasExplicitTimeout ? baseTimeoutMs : 60000)', to: ': baseTimeoutMs', expect: 'embedding runtime 创建/查询超时分离且显式 timeoutMs 兼容' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
