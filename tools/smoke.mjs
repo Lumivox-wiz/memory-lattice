@@ -22,6 +22,7 @@ import * as embeddings from '../lib/embeddings.js'
 import * as embeddingsLocal from '../lib/embeddings-local.js'
 import * as embedIndex from '../lib/embed-index.js'
 import { createEmbeddingRuntime } from '../lib/embedding-runtime.js'
+import { isPatrolDue, isBackupDue, isPersonaDue } from '../lib/scheduler.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
 import { groupByKind } from '../src/group.js'
 import { createPager } from '../src/pager.js'
@@ -4390,6 +4391,108 @@ console.log('\n[32] T2.1 raw capture cleanup')
     && rfbOther.written === 0 && rfbOther.skippedDuplicate === 1
     && capSrc.includes('const items = await distillTurn(llm, route, text)'),
     JSON.stringify({ rfb, fbRow: fbRow && { title: fbRow.title, source: fbRow.source }, rfb2, rfbOther }))
+}
+
+// ============ 33. T4.1a 调度到点纯函数 ============
+console.log('\n[33] T4.1a scheduler due predicates')
+{
+  const localAt = (y, mo, d, h, mi = 0) => new Date(y, mo - 1, d, h, mi, 0, 0).getTime()
+  const dayAt18 = localAt(2026, 6, 15, 18, 0)
+  check('调度：夜巡到点判断（未到点/已跑当天/到点未跑/开关关闭/非法小时回退18）',
+    isPatrolDue({ now: localAt(2026, 6, 15, 17, 30), cfg: {} }) === false
+    && isPatrolDue({ now: dayAt18, cfg: {}, lastPatrolDay: '' }) === true
+    && isPatrolDue({ now: dayAt18, cfg: {}, lastPatrolDay: '2026-06-15' }) === false
+    && isPatrolDue({ now: dayAt18, cfg: {}, lastPatrolDay: '2026-06-14' }) === true
+    && isPatrolDue({ now: dayAt18, cfg: { enabled: false }, lastPatrolDay: '' }) === false
+    && isPatrolDue({ now: dayAt18, cfg: { patrolEnabled: false }, lastPatrolDay: '' }) === false
+    && isPatrolDue({ now: localAt(2026, 6, 15, 8, 59), cfg: { patrolHour: 'bad' }, lastPatrolDay: '' }) === false
+    && isPatrolDue({ now: dayAt18, cfg: { patrolHour: 'bad' }, lastPatrolDay: '' }) === true
+    && isPatrolDue({ now: localAt(2026, 1, 5, 8, 0), cfg: { patrolHour: 9 }, lastPatrolDay: '' }) === false
+    && isPatrolDue({ now: localAt(2026, 1, 5, 9, 0), cfg: { patrolHour: '9' }, lastPatrolDay: '' }) === true
+    && isPatrolDue({ now: localAt(2026, 1, 5, 18, 0), cfg: {}, lastPatrolDay: '2026-01-05' }) === false
+    && isPatrolDue({ now: localAt(2026, 1, 5, 18, 0), cfg: {}, lastPatrolDay: '2026-1-5' }) === true
+    && isPatrolDue({ now: 'not-a-date', cfg: {} }) === false
+    && isPatrolDue({ now: dayAt18, cfg: null }) === true,
+    JSON.stringify({ day18: isPatrolDue({ now: dayAt18, cfg: {} }) }))
+
+  const baseMs = 1_800_000_000_000
+  const hMs = 3_600_000
+  check('调度：备份间隔判断（关闭/未开/未到间隔/到期/上次0到期/非法间隔回退24）',
+    isBackupDue({ now: baseMs, cfg: {}, lastAutoBackupAtMs: 0 }) === false
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: false }, lastAutoBackupAtMs: 0 }) === false
+    && isBackupDue({ now: baseMs, cfg: { enabled: false, backupAuto: true }, lastAutoBackupAtMs: 0 }) === false
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true }, lastAutoBackupAtMs: 0 }) === true
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true }, lastAutoBackupAtMs: baseMs - 24 * hMs + 1 }) === false
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true }, lastAutoBackupAtMs: baseMs - 24 * hMs }) === true
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true, backupIntervalHours: 6 }, lastAutoBackupAtMs: baseMs - 5 * hMs }) === false
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true, backupIntervalHours: '6' }, lastAutoBackupAtMs: baseMs - 6 * hMs }) === true
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true, backupIntervalHours: 'bad' }, lastAutoBackupAtMs: baseMs - 23 * hMs }) === false
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true, backupIntervalHours: 0 }, lastAutoBackupAtMs: baseMs - 24 * hMs }) === true
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true, backupIntervalHours: -5 }, lastAutoBackupAtMs: baseMs - 23 * hMs }) === false
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true }, lastAutoBackupAtMs: -1 }) === true
+    && isBackupDue({ now: baseMs, cfg: { backupAuto: true }, lastAutoBackupAtMs: 'oops' }) === true,
+    JSON.stringify({ due0: isBackupDue({ now: baseMs, cfg: { backupAuto: true }, lastAutoBackupAtMs: 0 }) }))
+
+  check('调度：人格间隔判断（关闭/未到间隔/到期/上次0到期/非法间隔回退24/恰好等于间隔）',
+    isPersonaDue({ now: baseMs, cfg: {}, lastPersonaAtMs: 0 }) === true
+    && isPersonaDue({ now: baseMs, cfg: { personaEnabled: false }, lastPersonaAtMs: 0 }) === false
+    && isPersonaDue({ now: baseMs, cfg: { enabled: false, personaEnabled: true }, lastPersonaAtMs: 0 }) === false
+    && isPersonaDue({ now: baseMs, cfg: { personaEnabled: true }, lastPersonaAtMs: baseMs - 24 * hMs + 1 }) === false
+    && isPersonaDue({ now: baseMs, cfg: { personaEnabled: true }, lastPersonaAtMs: baseMs - 24 * hMs }) === true
+    && isPersonaDue({ now: baseMs, cfg: { personaEnabled: true, personaIntervalHours: 12 }, lastPersonaAtMs: baseMs - 12 * hMs + 1 }) === false
+    && isPersonaDue({ now: baseMs, cfg: { personaEnabled: true, personaIntervalHours: 12 }, lastPersonaAtMs: baseMs - 12 * hMs }) === true
+    && isPersonaDue({ now: baseMs, cfg: { personaEnabled: true, personaIntervalHours: 'bad' }, lastPersonaAtMs: baseMs - 23 * hMs }) === false
+    && isPersonaDue({ now: baseMs, cfg: { personaEnabled: true, personaIntervalHours: 0 }, lastPersonaAtMs: baseMs - 24 * hMs }) === true
+    && isPersonaDue({ now: baseMs, cfg: { personaEnabled: true }, lastPersonaAtMs: -1 }) === true,
+    JSON.stringify({ due0: isPersonaDue({ now: baseMs, cfg: {}, lastPersonaAtMs: 0 }) }))
+}
+
+// ============ 34. T4.1b index.js 调度接线与启动补跑 ============
+console.log('\n[34] T4.1b scheduler wiring & startup catch-up')
+{
+  const idxRaw = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const idx = idxRaw.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
+  const startBlock = (() => {
+    const i = idx.indexOf('const startupTimer = setTimeout(')
+    if (i < 0) return ''
+    const j = idx.indexOf('}, 0)', i)
+    return j > i ? idx.slice(i, j + 5) : ''
+  })()
+  check('调度接线：index.js 复用 scheduler 纯函数，tick 同时被定时器与启动补跑调用',
+    /import \{ isPatrolDue, isBackupDue, isPersonaDue \} from '\.\/lib\/scheduler\.js'/.test(idx)
+    && /isPatrolDue\(\{ now, cfg, lastPatrolDay \}\)/.test(idx)
+    && /isBackupDue\(\{ now, cfg, lastAutoBackupAtMs:/.test(idx)
+    && /isPersonaDue\(\{ now, cfg, lastPersonaAtMs:/.test(idx)
+    && /const runPatrolTick = \(now = Date\.now\(\)\) => \{/.test(idx)
+    && /const runBackupTick = \(now = Date\.now\(\)\) => \{/.test(idx)
+    && /const runPersonaTick = async \(now = Date\.now\(\)\) => \{/.test(idx)
+    && /const patrolTimer = setInterval\(\(\) => runPatrolTick\(\), 10 \* 60_000\)/.test(idx)
+    && /const backupTimer = setInterval\(\(\) => runBackupTick\(\), 10 \* 60_000\)/.test(idx)
+    && /const personaTimer = setInterval\(\(\) => \{ void runPersonaTick\(\) \}, 30 \* 60_000\)/.test(idx)
+    && startBlock.includes('runPatrolTick()') && startBlock.includes('runBackupTick()') && startBlock.includes('void runPersonaTick()'),
+    JSON.stringify({ startBlock: startBlock.slice(0, 120) }))
+
+  check('人格调度：读取 persona_snapshots.created_at 经 parseDbTime 判定，不再用进程内 lastPersonaAt 重置',
+    !/let lastPersonaAt = 0/.test(idx)
+    && /SELECT created_at FROM persona_snapshots ORDER BY id DESC LIMIT 1/.test(idx)
+    && /parseDbTime\(row\.created_at\)/.test(idx)
+    && /isPersonaDue\(\{ now, cfg, lastPersonaAtMs: readPersonaStamp\(\) \}\)/.test(idx),
+    JSON.stringify({ legacyReset: /let lastPersonaAt = 0/.test(idx) }))
+
+  check('启动补跑：unref + 清理 + stopped 检查，parseDbTime / 加密缺口令 / LLM 出站闸门保留',
+    /const startupTimer = setTimeout\(\(\) => \{\n\s+if \(stopped\) return\n\s+runPatrolTick\(\)\n\s+runBackupTick\(\)\n\s+void runPersonaTick\(\)\n\s+\}, 0\)/.test(idx)
+    && /if \(typeof startupTimer\.unref === 'function'\) startupTimer\.unref\(\)/.test(idx)
+    && /clearTimeout\(startupTimer\)/.test(idx)
+    && /parseDbTime\(raw\)/.test(idx)
+    && /r\.skipped === 'passphrase-missing'/.test(idx)
+    && /const wantLlm = cfg\.personaAutoSynth === true && !!provider/.test(idx)
+    && /touchPrompt\(\)/.test(idx),
+    JSON.stringify({
+      startupUnref: /startupTimer\.unref\(\)/.test(idx),
+      cleanup: /clearTimeout\(startupTimer\)/.test(idx),
+      passphrase: /r\.skipped === 'passphrase-missing'/.test(idx),
+      llmGate: /const wantLlm = cfg\.personaAutoSynth === true && !!provider/.test(idx),
+    }))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

@@ -31,13 +31,14 @@ import { eventsToText, captureTurn, pruneCaptureCursors } from './lib/capture.js
 import { routeCandidates } from './lib/llm.js'
 import { currentPersona, compactPersona, synthesizePersona } from './lib/persona.js'
 import { liveItems, workingBlock, remember, completeRelated, purgeExpired, extractWorking } from './lib/working.js'
-import { runPatrol, latestPatrol, autoResolveConflicts, localDay } from './lib/patrol.js'
+import { runPatrol, latestPatrol, autoResolveConflicts } from './lib/patrol.js'
 import { applyRetention, applyCountPolicy, enforceCapacity } from './lib/retention.js'
 import { expandQuery, mergeHits } from './lib/semantic.js'
 import { createApi, API_PREFIX } from './lib/api.js'
 import { warmIndex } from './lib/vectors.js'
 import { runAutoBackup, readLastAutoBackupAt, BACKUP_PASS_ENV } from './lib/backup.js'
 import { parseDbTime } from './lib/time.js'
+import { isPatrolDue, isBackupDue, isPersonaDue } from './lib/scheduler.js'
 import { createEmbeddingRuntime } from './lib/embedding-runtime.js'
 import { getEmbeddingIndexStats } from './lib/embed-index.js'
 
@@ -927,15 +928,11 @@ export function apply(ctx, config) {
     if (typeof sweepTimer.unref === 'function') sweepTimer.unref()
 
     // 夜巡：每天 patrolHour 之后跑一次（用报告文件的日期做幂等锁，参考 dsh-chain）
-    const patrolTimer = setInterval(() => {
+    const runPatrolTick = (now = Date.now()) => {
       try {
         const cfg = cfgNow()
-        if (cfg.enabled === false || cfg.patrolEnabled === false) return
-        const now = new Date()
-        if (now.getHours() < (Number(cfg.patrolHour) || 18)) return
-        const day = localDay(now.getTime())
-        const last = latestPatrol(vaultDir())
-        if (last && last.day === day) return
+        const lastPatrolDay = latestPatrol(vaultDir())?.day || ''
+        if (!isPatrolDue({ now, cfg, lastPatrolDay })) return
         const r = runPatrol(vaultDir())
         if (r.ok) log('system', 'patrol', '夜巡报告已生成：' + r.summary)
         // 矛盾自动裁决（默认关）：只在用户显式开启时执行，且只让「明显过时」的一方沉睡
@@ -944,17 +941,21 @@ export function apply(ctx, config) {
           if (acted.length) log('system', 'patrol', `矛盾自动裁决：${acted.map((x) => `#${x.sleepId}（保留 #${x.keepId}）`).join('、')}`)
         }
       } catch (e) { log('system', 'warn', '夜巡失败：' + String(e?.message || e)) }
-    }, 10 * 60_000)
+    }
+    const patrolTimer = setInterval(() => runPatrolTick(), 10 * 60_000)
     if (typeof patrolTimer.unref === 'function') patrolTimer.unref()
 
     // 人格合成：低频（默认 24h），素材不足时静默跳过
-    let lastPersonaAt = 0
-    const personaTimer = setInterval(async () => {
+    const readPersonaStamp = () => {
+      try {
+        const row = getDb(vaultDir()).prepare('SELECT created_at FROM persona_snapshots ORDER BY id DESC LIMIT 1').get()
+        return row?.created_at ? Math.max(0, parseDbTime(row.created_at)) : 0
+      } catch { return 0 }
+    }
+    const runPersonaTick = async (now = Date.now()) => {
       try {
         const cfg = cfgNow()
-        if (cfg.enabled === false || cfg.personaEnabled === false) return
-        if (Date.now() - lastPersonaAt < (Number(cfg.personaIntervalHours) || 24) * 3600_000) return
-        lastPersonaAt = Date.now()
+        if (!isPersonaDue({ now, cfg, lastPersonaAtMs: readPersonaStamp() })) return
         // 出站闸门：只有「显式开启 + 显式 Provider」才走 LLM；否则纯本地兜底（零出站）。
         const provider = String(cfg.personaProvider || '').trim()
         const wantLlm = cfg.personaAutoSynth === true && !!provider
@@ -969,7 +970,8 @@ export function apply(ctx, config) {
         if (r.ok) log('system', 'persona', `画像 v${r.id} 已合成（${r.mode}，素材 ${r.memoryCount} 条）`)
         touchPrompt()
       } catch (e) { log('system', 'warn', '人格合成失败：' + String(e?.message || e)) }
-    }, 30 * 60_000)
+    }
+    const personaTimer = setInterval(() => { void runPersonaTick() }, 30 * 60_000)
     if (typeof personaTimer.unref === 'function') personaTimer.unref()
 
     // 自动备份：默认关。开启后按 backupIntervalHours 跑增量备份，输出目录锁在 vaultDir 内。
@@ -986,12 +988,10 @@ export function apply(ctx, config) {
       } catch { return 0 }
     }
     let lastAutoBackupAt = readBackupStamp()
-    const backupTimer = setInterval(() => {
+    const runBackupTick = (now = Date.now()) => {
       try {
         const cfg = cfgNow()
-        if (cfg.enabled === false || cfg.backupAuto !== true) return
-        const everyMs = (Math.max(Number(cfg.backupIntervalHours) || 24, 1)) * 3600_000
-        if (Date.now() - lastAutoBackupAt < everyMs) return
+        if (!isBackupDue({ now, cfg, lastAutoBackupAtMs: Math.max(readBackupStamp(), lastAutoBackupAt) })) return
         const r = runAutoBackup(vaultDir(), {
           dir: cfg.backupDir || '',
           encrypt: cfg.backupEncrypt === true,
@@ -1007,7 +1007,8 @@ export function apply(ctx, config) {
         lastAutoBackupAt = Date.now() // 仅在成功后推进
         log('system', 'backup', `自动备份 ${r.mode} · ${r.stats.memories} 条 · ${Math.round(r.bytes / 1024)}KB · 保留 ${r.kept} 份${r.removed?.length ? ` · 清理旧备份 ${r.removed.length} 份` : ''}`)
       } catch (e) { log('system', 'fail', '自动备份失败：' + String(e?.message || e)) }
-    }, 10 * 60_000)
+    }
+    const backupTimer = setInterval(() => runBackupTick(), 10 * 60_000)
     if (typeof backupTimer.unref === 'function') backupTimer.unref()
 
     // embedding 增量索引检查：低频（5 分钟）且仅显式开启时触发；未开启时零成本。
@@ -1019,6 +1020,15 @@ export function apply(ctx, config) {
     }, 5 * 60_000)
     if (typeof embeddingIndexTimer.unref === 'function') embeddingIndexTimer.unref()
 
+    // 启动补跑：DSH 启动时补上关闭期间错过的夜巡 / 自动备份 / 人格合成（各自仍受开关与间隔约束）
+    const startupTimer = setTimeout(() => {
+      if (stopped) return
+      runPatrolTick()
+      runBackupTick()
+      void runPersonaTick()
+    }, 0)
+    if (typeof startupTimer.unref === 'function') startupTimer.unref()
+
     return () => {
       stopped = true
       clearTimeout(sweepTimer)
@@ -1026,6 +1036,7 @@ export function apply(ctx, config) {
       clearInterval(patrolTimer)
       clearInterval(backupTimer)
       clearInterval(embeddingIndexTimer)
+      clearTimeout(startupTimer)
       try { embeddingRuntime.dispose() } catch { /* 释放失败无妨 */ }
     }
   }, 'memory-lattice: timers')

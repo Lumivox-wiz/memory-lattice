@@ -285,6 +285,14 @@ const cases = [
   { name: '原始捕获跳过清洗直接写原文', file: 'lib/capture.js', from: "    const cleaned = cleanRawTurn(text)\n    const title = rawTitleFromCleaned(cleaned)", to: "    const cleaned = text // mutated: 跳过清洗\n    const title = rawTitleFromCleaned(cleaned)", expect: '无 LLM 原始捕获标题取有效首行' },
   { name: '原始捕获正文缩短丢结论', file: 'lib/capture.js', from: '    const body = takeHeadTail(cleaned, 6000)', to: '    const body = takeHeadTail(cleaned, 60)', expect: '纯装饰空内容不写垃圾卡' },
   { name: '蒸馏失败回退来源标记丢失', file: 'lib/capture.js', from: "      const written = writeRaw('auto-fallback')", to: "      const written = writeRaw('auto')", expect: '蒸馏回退与游标重复跳过契约不变' },
+  // T4.1a 调度到点纯函数（3 条新增守卫各配一条负向控制）
+  { name: '夜巡非法小时回退失效（未到点也触发）', file: 'lib/scheduler.js', from: 'if (typeof v !== \'number\' && (typeof v !== \'string\' || v.trim() === \'\')) return 18', to: 'if (typeof v !== \'number\' && (typeof v !== \'string\' || v.trim() === \'\')) return 0', expect: '夜巡到点判断' },
+  { name: '备份非法间隔回退失效（未到间隔也触发）', file: 'lib/scheduler.js', from: 'const hours = intervalHoursOf(c.backupIntervalHours)', to: 'const hours = Number.isFinite(Number(c.backupIntervalHours)) && Number(c.backupIntervalHours) > 0 ? Number(c.backupIntervalHours) : 1', expect: '备份间隔判断' },
+  { name: '人格非法间隔回退失效（未到间隔也触发）', file: 'lib/scheduler.js', from: 'const hours = intervalHoursOf(c.personaIntervalHours)', to: 'const hours = Number.isFinite(Number(c.personaIntervalHours)) && Number(c.personaIntervalHours) > 0 ? Number(c.personaIntervalHours) : 1', expect: '人格间隔判断' },
+  // T4.1b index.js 调度接线与启动补跑（3 条新增守卫各配一条负向控制）
+  { name: '备份定时器改回空回调（不再复用 runBackupTick）', file: 'index.js', from: 'const backupTimer = setInterval(() => runBackupTick(), 10 * 60_000)', to: 'const backupTimer = setInterval(() => {}, 10 * 60_000)', expect: '调度接线：index.js 复用 scheduler' },
+  { name: '人格上次合成时间退回裸 Date.parse（时区失真）', file: 'index.js', from: 'parseDbTime(row.created_at)', to: 'Date.parse(row.created_at)', expect: '人格调度：读取 persona_snapshots.created_at' },
+  { name: '启动补跑定时器不被清理', file: 'index.js', from: 'clearTimeout(startupTimer)', to: 'void startupTimer', expect: '启动补跑：unref + 清理 + stopped' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
