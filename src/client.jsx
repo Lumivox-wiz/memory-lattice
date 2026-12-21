@@ -537,6 +537,10 @@ const CSS = `
   flex: 1 1 160px; min-width: 0; }
 .ml-import-file { display: block; margin: 0 0 4px; color: var(--ml-text-2); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .ml-import-sync-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font-size: 11.5px; line-height: 1.5; color: var(--ml-text-2); overflow-wrap: anywhere; }
+.ml-import-conflict-list { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); background: var(--ml-warn-soft); color: var(--ml-warn); font-size: 12px; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
+.ml-import-conflict-list b { display: block; margin-bottom: 4px; color: var(--ml-warn); }
+.ml-import-conflict-list ul { margin: 0; padding-left: 16px; }
+.ml-import-conflict-list li { min-width: 0; overflow-wrap: anywhere; }
 .ml-q-tag-form { display: flex; gap: 6px; align-items: center; margin: 0; }
 .ml-q-tag-form .ml-q-tag { width: 118px; }
 .ml-import-preview { border: 1px dashed var(--ml-border-strong); border-radius: var(--ml-radius-md);
@@ -2379,6 +2383,7 @@ function configFormFromSettings(s = {}) {
     backupIntervalHours: String(s.backupIntervalHours ?? 24),
     backupKeep: String(s.backupKeep ?? 7),
     backupDir: s.backupDir || '',
+    syncAutoImport: s.syncAutoImport === true,
   }
 }
 
@@ -2838,8 +2843,9 @@ function ConfigForm({ cfg, onSave, onDirtyChange, onImported, t, languagePrefere
           </span>
         </button>
         <div className="ml-cfg-body" hidden={!!collapsedSections.transfer}>
+          {bool('syncAutoImport', tr('config.syncAutoImport'), tr('config.syncAutoImportHint'))}
           <BackupPanel cfg={cfg} />
-          <ImportPanel onDone={onImported} />
+          <ImportPanel onDone={onImported} cfg={cfg} />
         </div>
       </section>
       <section className="ml-danger-zone">
@@ -3121,7 +3127,7 @@ function BackupPanel({ cfg }) {
 // ---------- 导入 / 迁移 ----------
 // 流程刻意分两步：先解析预览（会发生什么），确认后才写库。
 // 整库替换要求手输 REPLACE —— 和「清空记忆库」同级危险，不能只点一下。
-function ImportPanel({ onDone }) {
+function ImportPanel({ onDone, cfg }) {
   const { t, lang } = useI18n()
   const [payload, setPayload] = useState('')
   const [fileName, setFileName] = useState('')
@@ -3139,6 +3145,28 @@ function ImportPanel({ onDone }) {
   const [dirTotal, setDirTotal] = useState(0)
   const [dirTruncated, setDirTruncated] = useState(false)
   const showMsg = (text, isErr = true) => { setMsg(text); setMsgErr(isErr) }
+  const [autoImportBusy, setAutoImportBusy] = useState(false)
+  const [autoImportRes, setAutoImportRes] = useState(null)
+  const autoImportEnabled = cfg?.settings?.syncAutoImport === true
+  const conflictReasonText = (reason) => {
+    if (reason === 'same-id-different-content') return t('import.conflictReason.same-id-different-content')
+    if (reason === 'different-source') return t('import.conflictReason.different-source')
+    if (reason === 'delete-conflict') return t('import.conflictReason.delete-conflict')
+    return String(reason || '')
+  }
+  const runAutoImport = async () => {
+    if (!autoImportEnabled || autoImportBusy) return
+    setAutoImportBusy(true); setMsg(''); setMsgErr(false); setAutoImportRes(null)
+    try {
+      const r = await api('/sync/auto-import', { method: 'POST', body: { file: src.kind === 'dir' ? src.name : '', passphrase: pass } })
+      setAutoImportRes(r)
+      if (r?.ok && r.imported) { setPreview(r.preview || null); onDone?.() }
+      else if (r?.ok && r.imported === false) { /* no-op */ }
+      else if (r?.preview) setPreview(r.preview)
+    } catch (e) {
+      setAutoImportRes({ ok: false, code: 'request-failed', error: String(e?.message || e) })
+    } finally { setAutoImportBusy(false) }
+  }
   const locErr = (raw) => localizeServerError(raw || '', lang) || t('error.unknown')
   const syncDirErrText = (code) => {
     if (code === 'backup-dir-outside-vault') return t('backup.dirErr.outsideVault')
@@ -3232,6 +3260,28 @@ function ImportPanel({ onDone }) {
         )}
         {dirPath && <span className="ml-dim" title={t('import.dirLabel', { path: dirPath })}>{t('import.dirLabel', { path: dirPath })}</span>}
       </div>
+      <div className="ml-import-row">
+        <button type="button" onClick={runAutoImport} disabled={!autoImportEnabled || autoImportBusy} title={!autoImportEnabled ? t('import.autoImportDisabled') : ''}>
+          {autoImportBusy ? t('import.autoImportRunning') : t('import.autoImportBtn')}
+        </button>
+        {!autoImportEnabled && <small>{t('import.autoImportDisabled')}</small>}
+      </div>
+      {autoImportRes && autoImportRes.ok && autoImportRes.imported === true && (
+        <small className="ml-note-ok">{t('import.autoImportDone', {
+          created: formatNumber(autoImportRes.result?.created || 0, lang),
+          updated: formatNumber(autoImportRes.result?.updated || 0, lang),
+          skipped: formatNumber(autoImportRes.result?.skipped || 0, lang),
+          personas: formatNumber(autoImportRes.result?.personas || 0, lang),
+        })}</small>
+      )}
+      {autoImportRes && autoImportRes.ok && autoImportRes.imported === false && (
+        <small>{t('import.autoImportNoChanges')}</small>
+      )}
+      {autoImportRes && !autoImportRes.ok && (
+        <div className="ml-import-conflict-list" role="alert">
+          {autoImportRes.code === 'sync-conflict' ? t('import.autoImportConflict') : t('import.autoImportFailed', { error: locErr(autoImportRes.error) })}
+        </div>
+      )}
       {dirInfo && (!dirInfo.ok || dirInfo.fallback) && !msg && (
         <div className="ml-import-sync-meta">
           <span className="ml-note-err" role="alert">{t('import.syncDirFailed', { error: syncDirErrText(dirInfo.error) })}</span>
@@ -3265,6 +3315,22 @@ function ImportPanel({ onDone }) {
       </div>
       {src.kind === 'dir' && preview && (
         <small>{t('import.syncPreviewNote')}</small>
+      )}
+      {preview && ((preview.conflictList && preview.conflictList.length) || preview.deleteConflict > 0) && (
+        <div className="ml-import-conflict-list" role="status">
+          <b>{t('import.conflictListTitle')}</b>
+          <ul>
+            {(preview.conflictList || []).slice(0, 20).map((it, idx) => (
+              <li key={(it.id || 0) + '-' + idx}>
+                {t('import.conflictItem', { id: '#' + (it.id ?? ''), title: it.title || '—', reason: conflictReasonText(it.reason) })}
+              </li>
+            ))}
+          </ul>
+          {((preview.conflictList || []).length > 20) && <small>{t('import.conflictMore', { n: formatNumber((preview.conflictList.length - 20), lang) })}</small>}
+          {preview.deleteConflict > 0 && !(preview.conflictList || []).some((it) => it.reason === 'delete-conflict') && (
+            <small>{conflictReasonText('delete-conflict')} × {formatNumber(preview.deleteConflict, lang)}</small>
+          )}
+        </div>
       )}
       {preview && (
         <div className="ml-import-preview">

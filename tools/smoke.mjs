@@ -16,7 +16,7 @@ import * as vectors from '../lib/vectors.js'
 import * as importer from '../lib/importer.js'
 import { createApi } from '../lib/api.js'
 import * as backup from '../lib/backup.js'
-import { listSyncFiles, previewSyncFile } from '../lib/sync.js'
+import { listSyncFiles, previewSyncFile, autoImportSyncFile } from '../lib/sync.js'
 import * as retention from '../lib/retention.js'
 import { redactSensitive } from '../lib/safety.js'
 import * as embeddings from '../lib/embeddings.js'
@@ -1886,7 +1886,7 @@ console.log('\n[19] defect fixes')
 
   // 同步删除写 deleted_from_status：pending 删除后恢复仍为 pending
   const sdRoot = mkdtempSync(path.join(tmpdir(), 'ml-sd-fix-'))
-  const sdId = Number(getDb(sdRoot).prepare("INSERT INTO memories (layer,kind,title,body,status,strength,interval_hours,due_at,created_at,updated_at) VALUES ('ltm','knowledge','同步删待审','正文','pending',1,24,?,datetime('now'),datetime('now'))").run(new Date(now + 86400_000).toISOString()).lastInsertRowid)
+  const sdId = Number(getDb(sdRoot).prepare("INSERT INTO memories (layer,kind,title,body,status,strength,interval_hours,due_at,created_at,updated_at) VALUES ('ltm','knowledge','同步删待审','正文','pending',1,24,?,datetime('now','-1 hour'),datetime('now','-1 hour'))").run(new Date(now + 86400_000).toISOString()).lastInsertRowid)
   const sdLib = backup.buildPayload(sdRoot).payload.libraryId
   importer.applyImport(sdRoot, JSON.stringify({ format: 'memory-lattice-export/v3', libraryId: sdLib, memories: [], deletions: [{ id: sdId, deleted_at: new Date(now).toISOString() }] }), { mode: 'skip' })
   const restored = store.audit.restore(sdRoot, sdId, '')
@@ -5477,6 +5477,9 @@ console.log('\n[41] T3.2a1c sync discovery/preview backend guards')
     const g3RowsAfter = countRows(g3Root)
     const g3FilesAfter = snapFiles(g3Dir)
     const g3SyncSrc = readFileSync(new URL('../lib/sync.js', import.meta.url), 'utf8')
+    const g3PrevStart = g3SyncSrc.indexOf('export function previewSyncFile')
+    const g3PrevEnd = g3PrevStart >= 0 ? g3SyncSrc.indexOf('export function autoImportSyncFile', g3PrevStart) : -1
+    const g3PrevBlock = g3PrevStart >= 0 && g3PrevEnd > g3PrevStart ? g3SyncSrc.slice(g3PrevStart, g3PrevEnd) : ''
     const g3SummaryKeys = ['total', 'create', 'update', 'skip', 'deleted', 'conflict']
     const g3HasSummary = (o) => !!o && g3SummaryKeys.every((k) => typeof o[k] === 'number')
     const g3SameSummary = (a, b) => g3HasSummary(a) && g3HasSummary(b) && g3SummaryKeys.every((k) => a[k] === b[k])
@@ -5496,7 +5499,7 @@ console.log('\n[41] T3.2a1c sync discovery/preview backend guards')
       && (g3ApiBad.code === 200 || g3ApiBad.code === 400) && g3ApiBad.body?.ok === false
       && typeof g3ApiBad.body?.error === 'string' && g3ApiBad.body.error.length > 0 && g3ApiBad.body?.file === g3BadName
       && eq(g3RowsBefore, g3RowsAfter) && eq(g3FilesBefore, g3FilesAfter)
-      && !g3SyncSrc.includes('applyImport'),
+      && g3PrevBlock.length > 0 && !g3PrevBlock.includes('applyImport'),
       JSON.stringify({
         plain: { ok: g3PvPlain.ok, file: g3PvPlain.file, apiCode: g3ApiPlain.code, apiOk: g3ApiPlain.body?.ok, summary: g3ExpPlain },
         encOk: { ok: g3PvEnc.ok, encrypted: g3PvEnc.encrypted, apiCode: g3ApiEncOk.code, apiOk: g3ApiEncOk.body?.ok },
@@ -5504,7 +5507,7 @@ console.log('\n[41] T3.2a1c sync discovery/preview backend guards')
         encWrong: { ok: g3PvEncWrong.ok, error: g3PvEncWrong.error, file: g3PvEncWrong.file, apiCode: g3ApiEncWrong.code, apiBody: g3ApiEncWrong.body },
         bad: { ok: g3PvBad.ok, error: g3PvBad.error, apiCode: g3ApiBad.code, apiBody: g3ApiBad.body },
         rowsBefore: g3RowsBefore, rowsAfter: g3RowsAfter,
-        filesSame: eq(g3FilesBefore, g3FilesAfter), hasApplyImportInSync: g3SyncSrc.includes('applyImport'),
+        filesSame: eq(g3FilesBefore, g3FilesAfter), previewHasApplyImport: g3PrevBlock.includes('applyImport'),
       }))
   } finally {
     for (const r of roots) {
@@ -5523,7 +5526,7 @@ console.log('\n[42] T3.2a2 import panel sync UI guards')
   const enDict = i18n.MESSAGES.en
   const placeholderSet = (s) => [...String(s ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
 
-  const ipStart = clientSrc.indexOf('function ImportPanel({ onDone }) {')
+  const ipStart = clientSrc.indexOf('function ImportPanel({ onDone, cfg }) {')
   const ipEnd = ipStart >= 0 ? clientSrc.indexOf('// ---------- 侧栏入口', ipStart) : -1
   const ip = ipStart >= 0 && ipEnd > ipStart ? clientSrc.slice(ipStart, ipEnd) : ''
   const sliceBetween = (start, end) => {
@@ -5642,6 +5645,429 @@ console.log('\n[42] T3.2a2 import panel sync UI guards')
       syncKeysOk, syncPlaceholdersOk, syncEnTextOk, syncZhTextOk, syncInSource,
       ipLen: ip.length, loadDirLen: loadDirBlock.length, jsxLen: jsx.length, metaUiLen: metaUi.length, cssLen: cssLine.length,
       zhSyncKeys, enSyncKeys,
+    }))
+}
+
+// ============ 43. T3.2b3b 导入锁守卫 ============
+console.log('\n[43] T3.2b3b import lock guards')
+{
+  const roots = []
+  const mkRoot = (tag) => {
+    const r = mkdtempSync(path.join(tmpdir(), `memory-lattice-t32b3b-${tag}-`))
+    roots.push(r)
+    return r
+  }
+  const lockOf = (r) => path.join(r, '.memory-lattice-import.lock')
+  const memCount = (r) => Number(getDb(r).prepare('SELECT COUNT(*) n FROM memories').get().n)
+  try {
+    // ---------- ① 获取/互斥/归属校验/释放 ----------
+    const root1 = mkRoot('r1')
+    const lock1 = importer.acquireImportLock(root1, { now })
+    const lock2 = importer.acquireImportLock(root1, { now })
+    const relLock2 = importer.releaseImportLock(lock2)
+    const lockKeptAfterBadAttempt = existsSync(lockOf(root1))
+    const pseudo = { ok: true, lockDir: lock1.lockDir, token: String(lock1.token || '') + '-wrong' }
+    const relPseudo = importer.releaseImportLock(pseudo)
+    const lockKeptAfterWrongToken = existsSync(lockOf(root1))
+    const relLock1 = importer.releaseImportLock(lock1)
+    const lockGoneAfterOwnerRelease = !existsSync(lockOf(root1))
+
+    // ---------- ② 过期锁清理并替换 owner token ----------
+    const root2 = mkRoot('r2')
+    mkdirSync(lockOf(root2), { recursive: true })
+    writeFileSync(path.join(lockOf(root2), 'owner.json'), JSON.stringify({ token: 'old', createdAt: now - 20 * 60_000 }))
+    const staleLock = importer.acquireImportLock(root2, { now, staleMs: 10 * 60_000 })
+    let staleOwner = null
+    try { staleOwner = JSON.parse(readFileSync(path.join(lockOf(root2), 'owner.json'), 'utf8')) } catch {}
+    const staleOwnerReplaced = staleLock.ok === true && staleOwner?.token === staleLock.token && staleLock.token !== 'old'
+    const staleReleased = importer.releaseImportLock(staleLock)
+    const staleDirClean = !existsSync(lockOf(root2)) && readdirSync(root2).length === 0
+
+    // ---------- ③ 持锁时 applyImport 被拒，释放后成功 ----------
+    const root3 = mkRoot('r3')
+    store.writeMemory(root3, { layer: 'ltm', kind: 'knowledge', title: '导入锁守卫条目', body: '持锁期间不得导入', status: 'active' })
+    const payload3 = backup.buildPayload(root3).payload
+    const count3Before = memCount(root3)
+    const applyLock = importer.acquireImportLock(root3, { now })
+    const heldApply = importer.applyImport(root3, JSON.stringify(payload3), { mode: 'skip', now })
+    const count3WhileLocked = memCount(root3)
+    const release3 = importer.releaseImportLock(applyLock)
+    const afterReleaseApply = importer.applyImport(root3, JSON.stringify(payload3), { mode: 'skip', now })
+    const lockGoneAfterApply = !existsSync(lockOf(root3))
+
+    // ---------- ④ 异常回滚后锁被清理 ----------
+    const root4 = mkRoot('r4')
+    store.writeMemory(root4, { layer: 'ltm', kind: 'knowledge', title: '异常清理原条目', body: '原条目正文', status: 'active' })
+    const count4Before = memCount(root4)
+    getDb(root4).exec("CREATE TRIGGER ml_fail_ins BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT, 'boom'); END")
+    const payload4 = {
+      format: 'memory-lattice-export/v3',
+      libraryId: backup.buildPayload(root4).payload.libraryId,
+      memories: [{ title: '失败清理', body: '失败清理正文', kind: 'knowledge', layer: 'ltm', status: 'active', updated_at: new Date(now).toISOString() }],
+    }
+    const failedApply = importer.applyImport(root4, JSON.stringify(payload4), { mode: 'skip', now })
+    const count4After = memCount(root4)
+    const lockGoneAfterFailure = !existsSync(lockOf(root4))
+
+    check('T3.2b 导入锁守卫：重复获取被拒且不误删他锁、过期锁可清理、持锁导入被拒、失败导入后锁已释放',
+      lock1.ok === true && typeof lock1.lockDir === 'string' && lock1.lockDir === lockOf(root1) && typeof lock1.token === 'string' && lock1.token.length > 0
+      && lock2.ok === false && lock2.code === 'IMPORT_LOCKED' && typeof lock2.error === 'string' && lock2.error.length > 0
+      && relLock2 === false && lockKeptAfterBadAttempt === true
+      && relPseudo === false && lockKeptAfterWrongToken === true
+      && relLock1 === true && lockGoneAfterOwnerRelease === true
+      && staleLock.ok === true && staleOwnerReplaced && staleReleased === true && staleDirClean
+      && Array.isArray(payload3.memories) && payload3.memories.length >= 1
+      && applyLock.ok === true
+      && heldApply.ok === false && heldApply.code === 'IMPORT_LOCKED' && count3WhileLocked === count3Before
+      && release3 === true && afterReleaseApply.ok === true && lockGoneAfterApply
+      && count4Before === 1 && failedApply.ok === false && count4After === 1 && lockGoneAfterFailure,
+      JSON.stringify({
+        lock1: { ok: lock1.ok, lockDir: lock1.lockDir, hasToken: !!lock1.token },
+        lock2: { ok: lock2.ok, code: lock2.code, error: lock2.error },
+        relLock2, lockKeptAfterBadAttempt, relPseudo, lockKeptAfterWrongToken, relLock1, lockGoneAfterOwnerRelease,
+        staleLock: { ok: staleLock.ok, replaced: staleOwnerReplaced, released: staleReleased, dirClean: staleDirClean },
+        payload3Memories: payload3.memories?.length,
+        heldApply: { ok: heldApply.ok, code: heldApply.code }, count3Before, count3WhileLocked,
+        release3, afterReleaseApply: afterReleaseApply.ok, lockGoneAfterApply,
+        count4Before, failedApply: { ok: failedApply.ok, error: failedApply.error }, count4After, lockGoneAfterFailure,
+      }))
+  } finally {
+    for (const r of roots) {
+      try { closeDb(r) } catch {}
+      try { rmSync(r, { recursive: true, force: true }) } catch {}
+    }
+  }
+}
+
+// ============ 44. T3.2b3c 冲突清单与删除冲突守卫 ============
+console.log('\n[44] T3.2b3c conflict list and delete conflict guards')
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t32b3c-'))
+  try {
+    const local = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '本地冲突条目', body: '本地冲突正文', status: 'active' }).id
+    const t0 = new Date(now - 60_000).toISOString()
+    const db = getDb(root)
+    db.prepare('UPDATE memories SET created_at=?, updated_at=? WHERE id=?').run(t0, t0, local)
+    const libraryId = backup.buildPayload(root).payload.libraryId
+    const hasConflict = (r, reason) => r.ok === true && Array.isArray(r.conflictList)
+      && r.conflictList.some((x) => x && x.id === local && x.reason === reason)
+
+    // ① 同源同 ID 同时间不同内容
+    const samePayload = {
+      format: 'memory-lattice-export/v3', libraryId,
+      memories: [{ id: local, title: '外部冲突标题', body: '外部冲突正文', kind: 'knowledge', layer: 'ltm', status: 'active', updated_at: t0, created_at: t0 }],
+    }
+    const sameRaw = JSON.stringify(samePayload)
+    const samePreview = importer.previewImport(root, sameRaw, { mode: 'skip' })
+    const sameApply = importer.applyImport(root, sameRaw, { mode: 'skip' })
+    const afterSame = store.getOne(root, local)
+    const sameOk = samePreview.ok === true && samePreview.conflict >= 1 && hasConflict(samePreview, 'same-id-different-content')
+      && sameApply.ok === true && sameApply.conflict >= 1
+      && afterSame.title === '本地冲突条目' && afterSame.body === '本地冲突正文'
+
+    // ② 异源同 ID 不同内容
+    const otherPayload = {
+      format: 'memory-lattice-export/v3', libraryId: 'lib-other-t32b',
+      memories: [{ id: local, title: '异源冲突标题', body: '异源冲突正文', kind: 'knowledge', layer: 'ltm', status: 'active', updated_at: t0, created_at: t0 }],
+    }
+    const otherRaw = JSON.stringify(otherPayload)
+    const otherPreview = importer.previewImport(root, otherRaw, { mode: 'skip' })
+    const otherApply = importer.applyImport(root, otherRaw, { mode: 'skip' })
+    const afterOther = store.getOne(root, local)
+    const otherOk = otherPreview.ok === true && otherPreview.conflict >= 1 && hasConflict(otherPreview, 'different-source')
+      && otherApply.ok === true && afterOther.title === '本地冲突条目' && afterOther.body === '本地冲突正文'
+
+    // ③ 删除对齐冲突：本地较新修改不得被对端删除覆盖
+    db.prepare('UPDATE memories SET updated_at=? WHERE id=?').run(new Date(now).toISOString(), local)
+    const delConflictPayload = {
+      format: 'memory-lattice-export/v3', libraryId,
+      memories: [],
+      deletions: [{ id: local, deleted_at: new Date(now - 1000).toISOString() }],
+    }
+    const delConflictRaw = JSON.stringify(delConflictPayload)
+    const delConflictPreview = importer.previewImport(root, delConflictRaw, { mode: 'skip' })
+    const delConflictApply = importer.applyImport(root, delConflictRaw, { mode: 'skip' })
+    const afterDelConflict = store.getOne(root, local)
+    const delConflictOk = delConflictPreview.ok === true && delConflictPreview.deleteConflict >= 1
+      && delConflictPreview.deleted === 0 && hasConflict(delConflictPreview, 'delete-conflict')
+      && delConflictApply.ok === true && delConflictApply.deleteConflict >= 1 && delConflictApply.deleted === 0
+      && afterDelConflict.status !== 'deleted'
+
+    // ④ 正常删除：本地未在删除后修改，同源删除应生效
+    const local2 = store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: '正常删除目标条目', body: '这是一条独立的删除同步测试正文，与前面的冲突条目内容完全不同', status: 'active' }).id
+    db.prepare('UPDATE memories SET updated_at=? WHERE id=?').run(new Date(now - 120_000).toISOString(), local2)
+    const normalDelPayload = {
+      format: 'memory-lattice-export/v3', libraryId,
+      memories: [],
+      deletions: [{ id: local2, deleted_at: new Date(now).toISOString() }],
+    }
+    const normalDelApply = importer.applyImport(root, JSON.stringify(normalDelPayload), { mode: 'skip' })
+    const afterNormalDel = store.getOne(root, local2)
+    const normalDelOk = normalDelApply.ok === true && normalDelApply.deleted >= 1
+      && normalDelApply.deleteConflict === 0 && afterNormalDel.status === 'deleted'
+
+    check('T3.2b 冲突清单与删除冲突守卫：同源/异源冲突不覆盖本地且冲突条目入清单、较新本地修改拒绝删除对齐、正常删除仍生效',
+      sameOk && otherOk && delConflictOk && normalDelOk,
+      JSON.stringify({
+        local, local2,
+        same: { previewOk: samePreview.ok, previewConflict: samePreview.conflict, previewList: samePreview.conflictList, applyOk: sameApply.ok, applyConflict: sameApply.conflict, title: afterSame.title, body: afterSame.body },
+        other: { previewOk: otherPreview.ok, previewConflict: otherPreview.conflict, previewList: otherPreview.conflictList, applyOk: otherApply.ok, title: afterOther.title, body: afterOther.body },
+        delConflict: { previewOk: delConflictPreview.ok, previewDeleteConflict: delConflictPreview.deleteConflict, previewDeleted: delConflictPreview.deleted, previewList: delConflictPreview.conflictList, applyOk: delConflictApply.ok, applyDeleteConflict: delConflictApply.deleteConflict, applyDeleted: delConflictApply.deleted, status: afterDelConflict.status },
+        normalDel: { applyOk: normalDelApply.ok, deleted: normalDelApply.deleted, deleteConflict: normalDelApply.deleteConflict, status: afterNormalDel.status },
+      }))
+  } finally {
+    try { closeDb(root) } catch {}
+    try { rmSync(root, { recursive: true, force: true }) } catch {}
+  }
+}
+
+// ============ 45. T3.2b 无冲突自动导入守卫 ============
+console.log('\n[45] T3.2b auto import guards')
+{
+  const roots = []
+  const mkRoot = (tag) => {
+    const r = mkdtempSync(path.join(tmpdir(), `memory-lattice-t32b-auto-${tag}-`))
+    roots.push(r)
+    return r
+  }
+  const memCount = (r) => Number(getDb(r).prepare('SELECT COUNT(*) n FROM memories').get().n)
+  const rowByTitle = (r, title) => getDb(r).prepare('SELECT id, title, body, created_at, updated_at FROM memories WHERE title=?').get(title) || null
+  try {
+    // ---------- ① 配置默认关闭 ----------
+    const idx = await import('../index.js')
+    const indexSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+    const cfgDefaultOff = idx.Config.dict.syncAutoImport?.type === 'boolean'
+      && idx.Config.dict.syncAutoImport?.meta?.default === false
+      && indexSrc.includes('syncAutoImport: z.boolean().default(false),')
+
+    // ---------- ② 默认关闭不导入、显式开启只导入一次 ----------
+    const root = mkRoot('main')
+    const dir = path.join(root, 'backups')
+    mkdirSync(dir, { recursive: true })
+    const file1 = 'memory-lattice-backup-auto-1.json'
+    const payload1 = {
+      format: 'memory-lattice-export/v3',
+      libraryId: 'lib-auto-t3',
+      memories: [{
+        title: '自动导入条目', body: '自动导入正文', kind: 'knowledge', layer: 'ltm', status: 'active',
+        updated_at: new Date(now).toISOString(), created_at: new Date(now).toISOString(),
+      }],
+    }
+    writeFileSync(path.join(dir, file1), JSON.stringify(payload1))
+    const offRes = autoImportSyncFile(root, '', file1, { enabled: false, now })
+    const countWhenOff = memCount(root)
+    const firstRes = autoImportSyncFile(root, '', file1, { enabled: true, now })
+    const importedRow = rowByTitle(root, '自动导入条目')
+    const countAfterFirst = memCount(root)
+    const secondRes = autoImportSyncFile(root, '', file1, { enabled: true, now })
+    const countAfterSecond = memCount(root)
+
+    // ---------- ③ 冲突阻断：同 ID 不同内容不覆盖本地 ----------
+    const file2 = 'memory-lattice-backup-auto-2.json'
+    const localRow = importedRow
+    const payload2 = {
+      format: 'memory-lattice-export/v3',
+      libraryId: backup.buildPayload(root).payload.libraryId,
+      memories: [{
+        id: localRow.id, title: '冲突自动标题', body: '冲突自动正文', kind: 'knowledge', layer: 'ltm', status: 'active',
+        updated_at: localRow.updated_at, created_at: localRow.created_at,
+      }],
+    }
+    writeFileSync(path.join(dir, file2), JSON.stringify(payload2))
+    const conflictRes = autoImportSyncFile(root, '', file2, { enabled: true, now })
+    const rowAfterConflict = rowByTitle(root, '自动导入条目')
+    const conflictRow = localRow.id ? getDb(root).prepare('SELECT id, title, body FROM memories WHERE id=?').get(localRow.id) : null
+    const countAfterConflict = memCount(root)
+
+    // ---------- ④ API 默认关闭与鉴权 ----------
+    const rootApi = mkRoot('api')
+    mkdirSync(path.join(rootApi, 'backups'), { recursive: true })
+    const apiCfg = { syncAutoImport: false, backupDir: '' }
+    const api = createApi({
+      vaultDir: () => rootApi,
+      sessionToken: 'test-token',
+      getSettings: () => apiCfg,
+      configKeys: ['syncAutoImport'],
+      applySettings: async () => {},
+    })
+    const noTokenHeaders = { host: '127.0.0.1:3123', origin: 'http://127.0.0.1:3123', 'sec-fetch-site': 'same-origin' }
+    const apiOff = await callApi(api, '/sync/auto-import', { method: 'POST', body: {} })
+    const apiNoToken = await callApi(api, '/sync/auto-import', { method: 'POST', body: {}, headers: noTokenHeaders })
+    apiCfg.syncAutoImport = true
+    const apiEmpty = await callApi(api, '/sync/auto-import', { method: 'POST', body: {} })
+
+    check('T3.2b 自动导入守卫：默认关闭、显式开启只导入一次、冲突阻断、API 默认关与鉴权',
+      cfgDefaultOff
+      && offRes.ok === false && offRes.code === 'auto-import-disabled' && countWhenOff === 0
+      && firstRes.ok === true && firstRes.imported === true && Number(firstRes.result?.created) >= 1
+      && !!importedRow && importedRow.title === '自动导入条目' && countAfterFirst === 1
+      && secondRes.ok === true && secondRes.imported === false && secondRes.reason === 'no-changes'
+      && countAfterSecond === 1
+      && conflictRes.ok === false && conflictRes.code === 'sync-conflict'
+      && Array.isArray(conflictRes.conflictList) && conflictRes.conflictList.length > 0
+      && conflictRes.conflictList.some((x) => x && x.reason === 'same-id-different-content')
+      && !!rowAfterConflict && rowAfterConflict.title === '自动导入条目'
+      && !!conflictRow && conflictRow.title === '自动导入条目' && countAfterConflict === 1
+      && apiOff.code === 400 && apiOff.body?.ok === false && apiOff.body?.code === 'auto-import-disabled'
+      && apiNoToken.code === 401
+      && apiEmpty.code === 400 && apiEmpty.body?.ok === false && apiEmpty.body?.code === 'no-sync-files',
+      JSON.stringify({
+        cfgDefaultOff,
+        off: { ok: offRes.ok, code: offRes.code, count: countWhenOff },
+        first: { ok: firstRes.ok, imported: firstRes.imported, created: firstRes.result?.created, count: countAfterFirst, title: importedRow?.title },
+        second: { ok: secondRes.ok, imported: secondRes.imported, reason: secondRes.reason, count: countAfterSecond },
+        conflict: {
+          ok: conflictRes.ok, code: conflictRes.code,
+          list: conflictRes.conflictList, title: conflictRow?.title, count: countAfterConflict,
+        },
+        api: { off: { code: apiOff.code, ok: apiOff.body?.ok, codeBody: apiOff.body?.code }, noToken: apiNoToken.code, empty: { code: apiEmpty.code, ok: apiEmpty.body?.ok, codeBody: apiEmpty.body?.code } },
+      }))
+  } finally {
+    for (const r of roots) {
+      try { closeDb(r) } catch {}
+      try { rmSync(r, { recursive: true, force: true }) } catch {}
+    }
+  }
+}
+
+// ============ 46. T3.2b 导入面板自动导入与冲突清单 UI 守卫 ============
+console.log('\n[46] T3.2b auto import and conflict list UI guards')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const i18nSrc = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8')
+  const zhDict = i18n.MESSAGES['zh-CN']
+  const enDict = i18n.MESSAGES.en
+  const placeholderSet = (s) => [...String(s ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+  const sliceIn = (src, start, end) => {
+    const a = src.indexOf(start)
+    const b = a >= 0 ? src.indexOf(end, a) : -1
+    return a >= 0 && b > a ? src.slice(a, b) : ''
+  }
+
+  const cfgFormSrc = sliceIn(clientSrc, 'function configFormFromSettings(s = {}) {', '\nfunction ConfigForm(')
+  const transferSrc = sliceIn(clientSrc,
+    "<section className=\"ml-cfg-sec\" data-collapsed={collapsedSections.transfer ? '1' : '0'}>",
+    '</section>')
+  const cfgSecCount = (clientSrc.match(/className="ml-cfg-sec"/g) || []).length
+  const configUiOk = cfgFormSrc.includes('syncAutoImport: s.syncAutoImport === true,')
+    && transferSrc.length > 0
+    && transferSrc.includes("bool('syncAutoImport', tr('config.syncAutoImport'), tr('config.syncAutoImportHint'))")
+    && transferSrc.includes('<ImportPanel onDone={onImported} cfg={cfg} />')
+    && cfgSecCount === 5
+
+  const ipStart = clientSrc.indexOf('function ImportPanel({ onDone, cfg }) {')
+  const ipEnd = ipStart >= 0 ? clientSrc.indexOf('// ---------- 侧栏入口', ipStart) : -1
+  const ip = ipStart >= 0 && ipEnd > ipStart ? clientSrc.slice(ipStart, ipEnd) : ''
+  const runAutoImportBlock = sliceIn(ip, 'const runAutoImport = async () => {', '\n  const locErr =')
+  const conflictReasonBlock = sliceIn(ip, 'const conflictReasonText = (reason) => {', '\n  const runAutoImport =')
+  const runBlock = sliceIn(ip, 'const run = async () => {', '\n  return (')
+  const jsxStart = ip.indexOf('\n  return (')
+  const jsx = jsxStart >= 0 ? ip.slice(jsxStart) : ''
+  const autoIdx = jsx.indexOf('onClick={runAutoImport}')
+  const autoRowStart = autoIdx >= 0 ? jsx.lastIndexOf('<div className="ml-import-row">', autoIdx) : -1
+  const autoRowEnd = autoIdx >= 0 ? jsx.indexOf('{dirInfo &&', autoIdx) : -1
+  const autoImportUi = autoRowStart >= 0 && autoRowEnd > autoRowStart ? jsx.slice(autoRowStart, autoRowEnd) : ''
+  const conflictIdx = jsx.indexOf('{preview && ((preview.conflictList')
+  const conflictEndIdx = conflictIdx >= 0 ? jsx.indexOf('<div className="ml-import-preview">', conflictIdx) : -1
+  const conflictUi = conflictIdx >= 0 && conflictEndIdx > conflictIdx ? jsx.slice(conflictIdx, conflictEndIdx) : ''
+
+  const autoImportApiCount = (ip.match(/api\('\/sync\/auto-import'/g) || []).length
+  const autoImportSourceOk = ip.includes('const autoImportEnabled = cfg?.settings?.syncAutoImport === true')
+    && runAutoImportBlock.length > 0
+    && runAutoImportBlock.includes("const r = await api('/sync/auto-import', { method: 'POST', body: { file: src.kind === 'dir' ? src.name : '', passphrase: pass } })")
+    && runAutoImportBlock.includes('r?.ok && r.imported) {')
+    && runAutoImportBlock.includes('r?.ok && r.imported === false')
+    && runAutoImportBlock.includes('setAutoImportRes(r)')
+    && autoImportApiCount === 1
+    && runAutoImportBlock.includes("api('/sync/auto-import'")
+    && runBlock.length > 0
+    && runBlock.includes("api('/import', { method: 'POST', body: reqBody({ mode, confirm: confirmText, passphrase: pass }) })")
+    && !runBlock.includes('/sync/auto-import')
+    && !runBlock.includes('/sync/preview')
+  const autoImportUiOk = autoImportUi.length > 0
+    && autoImportUi.includes('disabled={!autoImportEnabled || autoImportBusy}')
+    && autoImportUi.includes("t('import.autoImportDisabled')")
+    && autoImportUi.includes("t('import.autoImportRunning')")
+    && autoImportUi.includes("t('import.autoImportBtn')")
+    && autoImportUi.includes('autoImportRes && autoImportRes.ok && autoImportRes.imported === true')
+    && autoImportUi.includes("t('import.autoImportDone'")
+    && autoImportUi.includes('autoImportRes && autoImportRes.ok && autoImportRes.imported === false')
+    && autoImportUi.includes("t('import.autoImportNoChanges')")
+    && autoImportUi.includes('autoImportRes && !autoImportRes.ok')
+    && autoImportUi.includes("autoImportRes.code === 'sync-conflict'")
+    && autoImportUi.includes("t('import.autoImportConflict')")
+    && autoImportUi.includes("t('import.autoImportFailed', { error: locErr(autoImportRes.error) })")
+
+  const conflictUiOk = conflictUi.length > 0
+    && conflictUi.includes('preview.conflictList')
+    && conflictUi.includes('preview.deleteConflict')
+    && conflictUi.includes("t('import.conflictListTitle')")
+    && conflictUi.includes("t('import.conflictItem', { id: '#' + (it.id ?? ''), title: it.title || '—', reason: conflictReasonText(it.reason) })")
+    && conflictUi.includes('.slice(0, 20)')
+    && conflictUi.includes("t('import.conflictMore', { n: formatNumber((preview.conflictList.length - 20), lang) })")
+    && conflictUi.includes("preview.deleteConflict > 0")
+    && conflictUi.includes("conflictReasonText('delete-conflict')")
+    && conflictReasonBlock.length > 0
+    && conflictReasonBlock.includes("reason === 'same-id-different-content'")
+    && conflictReasonBlock.includes("t('import.conflictReason.same-id-different-content')")
+    && conflictReasonBlock.includes("reason === 'different-source'")
+    && conflictReasonBlock.includes("t('import.conflictReason.different-source')")
+    && conflictReasonBlock.includes("reason === 'delete-conflict'")
+    && conflictReasonBlock.includes("t('import.conflictReason.delete-conflict')")
+
+  const conflictCss = sliceIn(clientSrc, '.ml-import-conflict-list {', '\n')
+  const conflictCssVars = [...conflictCss.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])
+  const conflictCssOk = conflictCss.length > 0
+    && conflictCss.includes('min-width: 0')
+    && conflictCss.includes('overflow-wrap: anywhere')
+    && conflictCssVars.length > 0 && conflictCssVars.every((v) => v.startsWith('--ml-'))
+    && !/#[0-9a-fA-F]{3,8}\b/.test(conflictCss)
+    && !/\b(?:rgba?|hsla?)\s*\(/.test(conflictCss)
+
+  const jsxNoChineseOk = autoImportUi.length > 0 && conflictUi.length > 0
+    && !/[\u4e00-\u9fff]/.test(autoImportUi)
+    && !/[\u4e00-\u9fff]/.test(conflictUi)
+
+  const uiKeys = [
+    'config.syncAutoImport', 'config.syncAutoImportHint',
+    'import.conflictListTitle', 'import.conflictItem',
+    'import.conflictReason.same-id-different-content',
+    'import.conflictReason.different-source',
+    'import.conflictReason.delete-conflict',
+    'import.conflictMore',
+    'import.autoImportBtn', 'import.autoImportRunning', 'import.autoImportDisabled',
+    'import.autoImportDone', 'import.autoImportNoChanges', 'import.autoImportConflict', 'import.autoImportFailed',
+  ]
+  const uiKeySet = (dict) => Object.keys(dict).filter((k) => (
+    k === 'config.syncAutoImport' || k === 'config.syncAutoImportHint'
+    || k === 'import.conflictListTitle' || k === 'import.conflictItem' || k === 'import.conflictMore'
+    || k.startsWith('import.conflictReason.') || k.startsWith('import.autoImport')
+  )).sort()
+  const zhUiKeys = uiKeySet(zhDict)
+  const enUiKeys = uiKeySet(enDict)
+  const uiZhOk = uiKeys.every((k) => typeof zhDict[k] === 'string' && zhDict[k].trim().length > 0)
+  const uiEnOk = uiKeys.every((k) => typeof enDict[k] === 'string' && enDict[k].trim().length > 0 && !/[\u4e00-\u9fff]/.test(enDict[k]))
+  const uiKeysOk = eq(zhUiKeys, enUiKeys) && eq(zhUiKeys, [...uiKeys].sort()) && uiZhOk && uiEnOk
+  const uiPlaceholdersOk = uiKeys.every((k) => placeholderSet(zhDict[k]) === placeholderSet(enDict[k]))
+    && placeholderSet(zhDict['import.conflictItem']) === 'id,reason,title'
+    && placeholderSet(enDict['import.conflictItem']) === 'id,reason,title'
+    && placeholderSet(zhDict['import.conflictMore']) === 'n'
+    && placeholderSet(enDict['import.conflictMore']) === 'n'
+    && placeholderSet(zhDict['import.autoImportDone']) === 'created,personas,skipped,updated'
+    && placeholderSet(enDict['import.autoImportDone']) === 'created,personas,skipped,updated'
+    && placeholderSet(zhDict['import.autoImportFailed']) === 'error'
+    && placeholderSet(enDict['import.autoImportFailed']) === 'error'
+  const uiInSource = uiKeys.every((k) => (i18nSrc.match(new RegExp("'" + k.replace(/\./g, '\\.') + "':", 'g')) || []).length === 2)
+
+  check('T3.2b UI 守卫：配置项与 i18n 完整、自动导入按钮走 /sync/auto-import 且结果分支齐全、冲突清单渲染与样式齐全、JSX 无硬编码中文',
+    configUiOk && autoImportSourceOk && autoImportUiOk && conflictUiOk && conflictCssOk && jsxNoChineseOk
+    && uiKeysOk && uiPlaceholdersOk && uiInSource,
+    JSON.stringify({
+      configUiOk, autoImportSourceOk, autoImportUiOk, conflictUiOk, conflictCssOk, jsxNoChineseOk,
+      uiKeysOk, uiPlaceholdersOk, uiInSource, cfgSecCount, autoImportApiCount,
+      ipLen: ip.length, runAutoImportLen: runAutoImportBlock.length, runLen: runBlock.length,
+      autoImportUiLen: autoImportUi.length, conflictUiLen: conflictUi.length, conflictCssLen: conflictCss.length,
+      zhUiKeys, enUiKeys,
     }))
 }
 

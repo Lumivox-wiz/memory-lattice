@@ -56,7 +56,7 @@ const cases = [
   // 0.2.13 数据可靠性三修（评审问题 1/2/3）
   { name: '恢复时不还原删除前状态（pending 直接变 active 绕过审核）', file: 'lib/store.js', from: "    const to = ['active', 'sleeping', 'pending', 'rejected'].includes(mem.deleted_from_status)\n      ? mem.deleted_from_status : fallback", to: "    const to = fallback", expect: '回收站恢复回到 pending（不绕过审核）' },
   { name: '删除时不记录原状态', file: 'lib/store.js', from: '    patch.deleted_from_status = mem.status', to: '    patch.deleted_from_status = null', expect: '软删记录删除前状态（pending）' },
-  { name: '导入事务取消（失败会留下半截数据）', file: 'lib/importer.js', from: "  db.exec('BEGIN IMMEDIATE')\n  try {", to: "  // mutated: 不开事务，保留 try/catch 以保持语法合法\n  try {", expect: '导入失败后原数据完整（事务回滚）' },
+  { name: '导入事务取消（失败会留下半截数据）', file: 'lib/importer.js', from: "    db.exec('BEGIN IMMEDIATE')\n    try {", to: "    // mutated: 不开事务，保留 try/catch 以保持语法合法\n    try {", expect: '导入失败后原数据完整（事务回滚）' },
   { name: '/export 又推进备份水位（下载失败会漏备份）', file: 'lib/api.js', from: '        const { payload, stats } = buildPayload(root, { since: q.get(\'since\') || \'\' })\n        return json(res, 200, { ok: true, ...payload, stats })', to: '        const { payload, stats } = buildPayload(root, { since: q.get(\'since\') || \'\' })\n        writeWatermark(root, stats.watermark)\n        return json(res, 200, { ok: true, ...payload, stats })', expect: '/export 是纯读：不推进自动备份水位' },
   // 0.2.14 一致性与兼容性（评审问题 4/5/6/7）
   { name: '/about 变量遮蔽回到暂时性死区', file: 'lib/api.js', from: "        const query = q.get('q') || ''\n        const limit = Number(q.get('limit')) || 5\n        if (!query.trim()) return json(res, 400, { ok: false, error: '缺少查询词' })\n        return json(res, 200, maskDeep({ ok: true, items: about(root, query, { limit }) }))", to: "        const q = q.get('q') || ''\n        if (!q.trim()) return json(res, 400, { ok: false, error: '缺少查询词' })\n        return json(res, 200, { ok: true, items: about(root, q, { limit: 5 }) })", expect: '/about 不再因变量遮蔽触发暂时性死区' },
@@ -323,9 +323,17 @@ const cases = [
   // T3.2a1c 同步发现/预览后端守卫（3 条新增守卫各配一条负向控制）
   { name: '同步发现坏 JSON 分支被跳过（错误码退化成 read-failed）', file: 'lib/sync.js', from: '      if (e instanceof SyntaxError) {', to: '      if (false) {', expect: 'T3.2a1c 同步发现：只列自家备份并带只读元数据、按时间倒序/截断/越界拒绝且不改文件与库' },
   { name: '同步预览缺文件名校验被跳过（错误提示退化成文件名不合法）', file: 'lib/api.js', from: "        if (!file) return json(res, 400, { ok: false, error: '缺少备份文件名' })", to: "        if (false) return json(res, 400, { ok: false, error: '缺少备份文件名' })", expect: 'T3.2a1c 同步 API：/sync/files 与 /sync/preview 需令牌、只认自家文件名、忽略客户端目录且非法目录回落只读' },
-  { name: '同步预览改导入 applyImport（只读预览不再使用 previewImport）', file: 'lib/sync.js', from: 'import { previewImport } from "./importer.js"', to: 'import { previewImport, applyImport } from "./importer.js"', expect: 'T3.2a1c 同步预览：真实明文/加密载荷摘要与预览一致、坏文件/缺口令安全失败且预览不写库' },
+  { name: '同步预览改为 applyImport（只读预览会写库）', file: 'lib/sync.js', from: '    const p = previewImport(root, raw, { mode, passphrase })', to: '    const p = applyImport(root, raw, { mode, passphrase })', expect: 'T3.2a1c 同步预览：真实明文/加密载荷摘要与预览一致、坏文件/缺口令安全失败且预览不写库' },
   // T3.2a2 导入面板同步目录 UI 守卫（1 条新增守卫配一条负向控制）
   { name: '导入面板目录发现退回 /backup（不再走 /sync/files 只读发现）', file: 'src/client.jsx', from: "    const r = await api('/sync/files')", to: "    const r = await api('/backup')", expect: 'T3.2a2 导入面板同步目录 UI：目录发现/预览走 /sync 只读接口，元数据/截断/只读提示与错误映射齐全，i18n 完整且无硬编码中文' },
+  // T3.2b3b 导入锁守卫（1 条新增守卫配一条负向控制）
+  { name: '导入锁释放不校验 token（会删掉别人的锁）', file: 'lib/importer.js', from: '    if (!info || info.token !== lock.token) return false', to: '    if (!info) return false', expect: 'T3.2b 导入锁守卫：重复获取被拒且不误删他锁、过期锁可清理、持锁导入被拒、失败导入后锁已释放' },
+  // T3.2b3c 冲突清单与删除冲突守卫（1 条新增守卫配一条负向控制）
+  { name: '删除对齐冲突仍执行删除（覆盖本地较新修改）', file: 'lib/importer.js', from: '    if (parseEpoch(row.updated_at) > parseEpoch(d.deleted_at)) { deleteConflict++; continue }', to: '    if (false) { deleteConflict++; continue }', expect: 'T3.2b 冲突清单与删除冲突守卫：同源/异源冲突不覆盖本地且冲突条目入清单、较新本地修改拒绝删除对齐、正常删除仍生效' },
+  // T3.2b3d 无冲突自动导入守卫（1 条新增守卫配一条负向控制）
+  { name: '自动导入开关失效（未开启也执行自动导入）', file: 'lib/sync.js', from: '  if (enabled !== true) {\n    return { ok: false, code: "auto-import-disabled", error: "未开启无冲突增量自动导入" }\n  }', to: '  if (false) {\n    return { ok: false, code: "auto-import-disabled", error: "未开启无冲突增量自动导入" }\n  }', expect: 'T3.2b 自动导入守卫：默认关闭、显式开启只导入一次、冲突阻断、API 默认关与鉴权' },
+  // T3.2b UI 守卫（1 条新增守卫配一条负向控制）
+  { name: '自动导入按钮绕过 /sync/auto-import 改用只读预览', file: 'src/client.jsx', from: "      const r = await api('/sync/auto-import', { method: 'POST', body: { file: src.kind === 'dir' ? src.name : '', passphrase: pass } })", to: "      const r = await api('/sync/preview', { method: 'POST', body: { file: src.kind === 'dir' ? src.name : '', passphrase: pass } })", expect: 'T3.2b UI 守卫：配置项与 i18n 完整、自动导入按钮走 /sync/auto-import 且结果分支齐全、冲突清单渲染与样式齐全、JSX 无硬编码中文' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

@@ -128,6 +128,7 @@ export const Config = z.object({
   backupDir: z.string().default(''),
   backupKeep: z.number().min(1).max(120).default(7),
   backupEncrypt: z.boolean().default(false),
+  syncAutoImport: z.boolean().default(false),
   // 可选本地 embedding（默认关；当前仅抽象层与安全回退，未接入真实模型/检索）
   embeddingEnabled: z.boolean().default(false),
   embeddingProvider: z.string().default(''),
