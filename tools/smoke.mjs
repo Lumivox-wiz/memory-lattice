@@ -20,6 +20,7 @@ import * as retention from '../lib/retention.js'
 import { redactSensitive } from '../lib/safety.js'
 import * as embeddings from '../lib/embeddings.js'
 import * as embedIndex from '../lib/embed-index.js'
+import { createEmbeddingRuntime } from '../lib/embedding-runtime.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
 import { groupByKind } from '../src/group.js'
 import { createPager } from '../src/pager.js'
@@ -3483,6 +3484,292 @@ console.log('\n[27] T1.3 hybrid embedding fusion & synthetic eval')
       coldMatches,
       syntheticMeta: evalJson?.meta?.syntheticEmbedding,
     }))
+}
+
+// ============ 28. T1.3b embedding runtime 与插件接线 ============
+console.log('\n[28] T1.3b embedding runtime & plugin wiring')
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t13b-disabled-'))
+  let runtime = null
+  try {
+    const seeded = store.writeMemory(root, {
+      layer: 'ltm', kind: 'knowledge', title: '禁用运行时条目', body: '禁用运行时字面检索正文', tags: ['t13b'], status: 'active',
+    })
+    let createCalls = 0, indexCalls = 0, embedCalls = 0
+    runtime = createEmbeddingRuntime({
+      getConfig: () => ({}),
+      getRoot: () => root,
+      createService: async () => {
+        createCalls++
+        return {
+          status: 'ready', enabled: true, model: 'never', dim: 2,
+          embed: async (texts) => { embedCalls += texts.length; return { ok: true, vectors: texts.map(() => [1, 0]) } },
+        }
+      },
+      indexPending: async () => { indexCalls++; return { ok: true } },
+    })
+    const st = await runtime.refresh()
+    const disabledState = st.enabled === false && st.status === 'disabled' && st.reason === 'disabled'
+      && runtime.status().status === 'disabled'
+    const emb = await runtime.embedQuery('禁用查询')
+    const opts = { layers: ['ltm'], vector: false, minScore: 0 }
+    const rtHits = await runtime.search('禁用运行时字面检索', { ...opts, root })
+    const directHits = store.search(root, '禁用运行时字面检索', opts)
+    const idxRes = await runtime.ensureIndex({ limit: 0, batchSize: 16 })
+    check('embedding runtime 默认 disabled：refresh/embedQuery/search/ensureIndex 零成本回退',
+      disabledState && createCalls === 0 && embedCalls === 0
+      && emb.ok === false && emb.reason === 'disabled'
+      && eq(rtHits, directHits) && rtHits.length === 1 && rtHits[0].id === seeded.id
+      && idxRes.ok === false && idxRes.status === 'disabled' && idxRes.reason === 'disabled' && indexCalls === 0,
+      JSON.stringify({ st, createCalls, embedCalls, emb, idxRes, indexCalls, n: rtHits.length }))
+  } finally {
+    try { runtime?.dispose() } catch {}
+    try { closeDb(root); rmSync(root, { recursive: true, force: true }) } catch {}
+  }
+}
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t13b-ready-'))
+  let runtime = null
+  try {
+    const target = store.writeMemory(root, {
+      layer: 'ltm', kind: 'knowledge', title: '向量救援目标', body: '普通内容不含查询词', tags: ['t13b'], status: 'active',
+    })
+    store.writeMemory(root, {
+      layer: 'ltm', kind: 'knowledge', title: '字面查询条目', body: 'ZZQEMB 查询字面命中', tags: ['t13b'], status: 'active',
+    })
+    const db = getDb(root)
+    const row = db.prepare('SELECT title, body, tags FROM memories WHERE id = ?').get(target.id)
+    db.prepare(`INSERT INTO memory_vectors
+      (memory_id, model, dim, content_hash, vector, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(target.id, 'rt-model', 3, embedIndex.sourceHash(row), embedIndex.encodeVector([1, 0, 0]), '2026-01-01T00:00:00.000Z')
+    let embedCalls = 0
+    const fakeService = {
+      status: 'ready', enabled: true, reason: '', model: 'rt-model', dim: 3,
+      embed: async (texts) => {
+        embedCalls += texts.length
+        return { ok: true, vectors: texts.map(() => [1, 0, 0]) }
+      },
+    }
+    let createCalls = 0, createArg = null
+    let indexCalls = 0, indexArgs = null
+    let releaseIndex
+    const indexGate = new Promise((resolve) => { releaseIndex = resolve })
+    runtime = createEmbeddingRuntime({
+      getConfig: () => ({ embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'rt-model', embeddingModelPath: '/rt/path' }),
+      getRoot: () => root,
+      createService: async (cfg) => { createCalls++; createArg = cfg; return fakeService },
+      indexPending: async (rootArg, svcArg, opts) => {
+        indexCalls++
+        indexArgs = { rootArg, svcArg, opts }
+        await indexGate
+        return { ok: true, indexed: 1, skipped: 0, removed: 0, pending: 0, total: 1 }
+      },
+    })
+    const st = await runtime.refresh()
+    const emb = await runtime.embedQuery('查询文本')
+    const embedCallsAfterQuery = embedCalls
+    const opts = { layers: ['ltm'], vector: false, minScore: 0.3, limit: 5 }
+    const literalOnly = store.search(root, 'ZZQEMB', opts)
+    const rtHits = await runtime.search('ZZQEMB', { ...opts, root })
+    const rescued = rtHits.find((h) => h.id === target.id)
+    const p1 = runtime.ensureIndex({ limit: 0, batchSize: 16 })
+    const p2 = runtime.ensureIndex({ limit: 0, batchSize: 16 })
+    const samePromise = p1 === p2
+    releaseIndex()
+    const [r1, r2] = await Promise.all([p1, p2])
+    check('embedding runtime ready：embedQuery/向量救援/ensureIndex 并发复用',
+      st.enabled === true && st.status === 'ready' && st.model === 'rt-model' && st.dim === 3
+      && createCalls === 1 && createArg?.embeddingModel === 'rt-model' && createArg?.embeddingModelPath === '/rt/path'
+      && emb.ok === true && eq(emb.vector, [1, 0, 0]) && emb.model === 'rt-model' && emb.dim === 3
+      && embedCallsAfterQuery === 1
+      && !literalOnly.some((h) => h.id === target.id)
+      && !!rescued && rescued._viaEmbedding === true && rescued._matchKind === '向量'
+      && samePromise && indexCalls === 1 && indexArgs?.rootArg === root && indexArgs?.svcArg === fakeService
+      && indexArgs?.opts?.limit === 0 && indexArgs?.opts?.batchSize === 16
+      && r1.ok === true && r2.ok === true,
+      JSON.stringify({
+        st, emb, embedCallsAfterQuery, literalOnly: literalOnly.map((h) => h.id),
+        rescued: rescued && { id: rescued.id, via: rescued._viaEmbedding, kind: rescued._matchKind },
+        samePromise, indexCalls, indexArgs: indexArgs && { root: indexArgs.rootArg === root, svc: indexArgs.svcArg === fakeService, opts: indexArgs.opts },
+        r1, r2,
+      }))
+  } finally {
+    try { runtime?.dispose() } catch {}
+    try { closeDb(root); rmSync(root, { recursive: true, force: true }) } catch {}
+  }
+}
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t13b-fallback-'))
+  let runtime = null
+  try {
+    const doc = store.writeMemory(root, {
+      layer: 'ltm', kind: 'knowledge', title: '回退运行时条目', body: '回退运行时字面检索正文', tags: ['t13b'], status: 'active',
+    })
+    let config = { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'model-a', embeddingModelPath: '/path/a' }
+    let createCalls = 0
+    const created = []
+    const disposed = []
+    let nextMode = 'ready'
+    runtime = createEmbeddingRuntime({
+      getConfig: () => config,
+      getRoot: () => root,
+      timeoutMs: 25,
+      createService: async (cfgArg, opts) => {
+        createCalls++
+        created.push({ cfg: cfgArg, opts })
+        if (nextMode === 'throw') throw new Error('create-boom')
+        if (nextMode === 'timeout') {
+          return embeddings.createEmbeddingService(cfgArg, {
+            timeoutMs: opts?.timeoutMs,
+            loadProvider: () => new Promise(() => {}),
+          })
+        }
+        return {
+          status: 'ready', enabled: true, reason: '', model: cfgArg.embeddingModel, dim: 3,
+          dispose() { disposed.push(cfgArg.embeddingModel) },
+          embed: async (texts) => nextMode === 'embed-fail'
+            ? { ok: false, reason: 'embed-provider-failed' }
+            : (nextMode === 'embed-bad-vector'
+              ? { ok: true, vectors: texts.map(() => [1, 'x', 3]) }
+              : { ok: true, vectors: texts.map(() => [1, 0, 0]) }),
+        }
+      },
+    })
+    const stA = await runtime.refresh()
+    config = { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'model-b', embeddingModelPath: '/path/b' }
+    const stB = await runtime.refresh()
+
+    nextMode = 'throw'
+    config = { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'model-throw', embeddingModelPath: '/path/c' }
+    let throwRefreshThrew = false
+    let stThrow = null
+    try { stThrow = await runtime.refresh() } catch { throwRefreshThrew = true }
+
+    nextMode = 'timeout'
+    config = { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'model-timeout', embeddingModelPath: '/path/d' }
+    let timeoutThrew = false
+    let stTimeout = null
+    try { stTimeout = await runtime.refresh() } catch { timeoutThrew = true }
+
+    nextMode = 'embed-fail'
+    config = { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'model-fail', embeddingModelPath: '/path/e' }
+    const stFail = await runtime.refresh()
+    const embFail = await runtime.embedQuery('查询失败')
+
+    nextMode = 'embed-bad-vector'
+    config = { embeddingEnabled: true, embeddingProvider: 'local', embeddingModel: 'model-bad', embeddingModelPath: '/path/f' }
+    const stBad = await runtime.refresh()
+    const embBad = await runtime.embedQuery('查询坏向量')
+
+    const opts = { layers: ['ltm'], vector: false, minScore: 0 }
+    const fbHits = await runtime.search('回退运行时字面检索', { ...opts, root })
+    const directHits = store.search(root, '回退运行时字面检索', opts)
+
+    runtime.dispose()
+    const stDisposed = runtime.status()
+    const embDisposed = await runtime.embedQuery('已释放')
+    check('embedding runtime 配置切换重建、失败/超时/非法向量回退与 dispose',
+      stA.status === 'ready' && stA.model === 'model-a'
+      && stB.status === 'ready' && stB.model === 'model-b' && createCalls >= 2
+      && created.length >= 2 && created[1].cfg.embeddingModel === 'model-b' && created[1].cfg.embeddingModelPath === '/path/b'
+      && disposed.includes('model-a')
+      && !throwRefreshThrew && stThrow?.status === 'unavailable' && stThrow?.enabled === true && /create-failed:create-boom/.test(String(stThrow?.reason))
+      && !timeoutThrew && stTimeout?.status === 'unavailable' && stTimeout?.reason === 'provider-timeout'
+      && stFail.status === 'ready' && embFail.ok === false && embFail.reason === 'embed-provider-failed'
+      && stBad.status === 'ready' && embBad.ok === false && embBad.reason === 'invalid-vector'
+      && eq(fbHits, directHits) && fbHits.some((h) => h.id === doc.id)
+      && stDisposed.enabled === false && stDisposed.status === 'disabled' && stDisposed.reason === 'disabled'
+      && embDisposed.ok === false && embDisposed.reason === 'disabled',
+      JSON.stringify({
+        stA, stB, createCalls, created: created.map((c) => ({ model: c.cfg.embeddingModel, path: c.cfg.embeddingModelPath })),
+        disposed, throwRefreshThrew, stThrow, timeoutThrew, stTimeout,
+        stFail, embFail, stBad, embBad, fbLen: fbHits.length, directLen: directHits.length, stDisposed, embDisposed,
+      }))
+  } finally {
+    try { runtime?.dispose() } catch {}
+    try { closeDb(root); rmSync(root, { recursive: true, force: true }) } catch {}
+  }
+}
+{
+  const idxSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const staticOk =
+    idxSrc.includes("import { createEmbeddingRuntime } from './lib/embedding-runtime.js'")
+    && idxSrc.includes('const embeddingRuntime = createEmbeddingRuntime({ getConfig: cfgNow, getRoot: vaultDir })')
+    && idxSrc.includes('await embeddingRuntime.refresh()')
+    && idxSrc.includes('await embeddingRuntime.ensureIndex({ limit: 0, batchSize: 16 })')
+    && /setImmediate\(\(\) => \{ void refreshEmbedding\(\) \}\)/.test(idxSrc)
+    && /settings\.watch\(\(\) => \{ void refreshEmbedding\(\) \}\)/.test(idxSrc)
+    && idxSrc.includes('const seq = st.queryEmbeddingSeq')
+    && idxSrc.includes('const textSnapshot = st.text')
+    && idxSrc.includes('const r = await embeddingRuntime.embedQuery(textSnapshot)')
+    && idxSrc.includes('if (st.queryEmbeddingSeq !== seq || st.text !== textSnapshot || st.at !== atSnapshot) return')
+    && idxSrc.includes('const rt = embeddingRuntime.status()')
+    && idxSrc.includes('const qe = st.queryEmbedding')
+    && idxSrc.includes("if (rt && rt.status === 'ready' && qe && qe.model === rt.model && qe.dim === rt.dim) {")
+    && idxSrc.includes('searchOpts.embeddingVector = qe.vector')
+    && idxSrc.includes('searchOpts.embeddingModel = qe.model')
+    && idxSrc.includes('searchOpts.embeddingDim = qe.dim')
+    && idxSrc.includes('const scan = (q) => embeddingRuntime.search(q, {')
+    && idxSrc.includes('let hits = await scan(query)')
+    && idxSrc.includes('await Promise.all(alts.map((q) => scan(q)))')
+    && idxSrc.includes("if (typeof embeddingIndexTimer.unref === 'function') embeddingIndexTimer.unref()")
+    && idxSrc.includes('clearInterval(embeddingIndexTimer)')
+    && idxSrc.includes('embeddingRuntime.dispose()')
+    && idxSrc.includes('searchWithEmbedding: (rootArg, queryArg, opts) => embeddingRuntime.search(queryArg, { ...(opts || {}), root: rootArg }),')
+  check('index.js 静态接线：refresh/ensureIndex、查询向量快照、注入校验、recall/定时器/API',
+    staticOk)
+}
+{
+  const apiSrc = readFileSync(new URL('../lib/api.js', import.meta.url), 'utf8')
+  const staticOk =
+    apiSrc.includes("typeof deps.searchWithEmbedding === 'function'")
+    && apiSrc.includes('? await deps.searchWithEmbedding(root, query, { limit })')
+    && apiSrc.includes(': search(root, query, { limit })')
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t13b-api-'))
+  try {
+    const doc = store.writeMemory(root, {
+      layer: 'ltm', kind: 'knowledge', title: 'QSEMBAPI 搜索兼容条目', body: 'QSEMBAPI 搜索兼容字面正文', tags: ['api'], status: 'active',
+    })
+    let injected = null
+    const handlerWith = createApi({
+      vaultDir: () => root,
+      sessionToken: 'test-token',
+      getSettings: () => ({}),
+      searchWithEmbedding: async (rootArg, queryArg, opts) => {
+        injected = { rootArg, queryArg, opts }
+        return store.search(rootArg, queryArg, opts)
+      },
+    })
+    const withRes = await callApi(handlerWith, '/search?q=QSEMBAPI&limit=3')
+    const item = withRes.body?.hits?.[0]
+    const expectedKeys = ['id', 'kind', 'layer', 'score', 'strength', 'summary', 'tags', 'title']
+    const keysOk = !!item && eq(Object.keys(item).sort(), expectedKeys)
+    const handlerPlain = createApi({
+      vaultDir: () => root,
+      sessionToken: 'test-token',
+      getSettings: () => ({}),
+    })
+    const plainRes = await callApi(handlerPlain, '/search?q=QSEMBAPI&limit=3')
+    const plainItem = plainRes.body?.hits?.[0]
+    const noToken = await callApi(handlerWith, '/search?q=QSEMBAPI', { headers: { host: '127.0.0.1:3123' } })
+    const wrongToken = await callApi(handlerWith, '/search?q=QSEMBAPI', { headers: { host: '127.0.0.1:3123', 'x-ml-token': 'bad' } })
+    check('API /search 兼容：searchWithEmbedding await 分支与同步回退、响应与鉴权不变',
+      staticOk && withRes.code === 200 && withRes.body?.ok === true
+      && !!injected && injected.rootArg === root && injected.queryArg === 'QSEMBAPI' && injected.opts?.limit === 3
+      && keysOk && item?.id === doc.id
+      && plainRes.code === 200 && plainRes.body?.ok === true && plainRes.body.hits?.length === 1
+      && plainItem?.id === doc.id && eq(Object.keys(plainItem).sort(), expectedKeys)
+      && noToken.code === 401 && noToken.body?.ok === false
+      && wrongToken.code === 401 && wrongToken.body?.ok === false,
+      JSON.stringify({
+        staticOk, withCode: withRes.code, injected: injected && { root: injected.rootArg === root, query: injected.queryArg, limit: injected.opts?.limit },
+        keysOk, itemOrders: [item && Object.keys(item).sort(), plainItem && Object.keys(plainItem).sort()],
+        plainCode: plainRes.code, plainHits: plainRes.body?.hits?.length,
+        noToken: noToken.code, wrongToken: wrongToken.code,
+      }))
+  } finally {
+    try { closeDb(root); rmSync(root, { recursive: true, force: true }) } catch {}
+  }
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

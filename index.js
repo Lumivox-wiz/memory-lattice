@@ -38,6 +38,7 @@ import { createApi, API_PREFIX } from './lib/api.js'
 import { warmIndex } from './lib/vectors.js'
 import { runAutoBackup, readLastAutoBackupAt, BACKUP_PASS_ENV } from './lib/backup.js'
 import { parseDbTime } from './lib/time.js'
+import { createEmbeddingRuntime } from './lib/embedding-runtime.js'
 
 // webServer 实例 → { handler }。热重载会重新跑 apply，但 webServer 上的 prefix 路由
 // 不会随 fiber 卸载（同一对象、同一条路径再注册就报 duplicate）。所以路由只装一次，
@@ -273,6 +274,20 @@ export function apply(ctx, config) {
   }
   log('system', 'boot', `忆枢 v${versionRef} 已加载 · 库 ${vaultDir()}`)
 
+  // 可选本地 embedding 运行时：默认关闭时零成本；失败静默回退，不影响现有路径。
+  const embeddingRuntime = createEmbeddingRuntime({ getConfig: cfgNow, getRoot: vaultDir })
+  const refreshEmbedding = async () => {
+    try {
+      const st = await embeddingRuntime.refresh()
+      if (st && st.status === 'ready') {
+        const r = await embeddingRuntime.ensureIndex({ limit: 0, batchSize: 16 })
+        if (r && r.ok === false && r.reason) log('system', 'warn', `向量索引跳过：${String(r.reason)}`)
+      }
+    } catch (e) { log('system', 'warn', `向量配置刷新失败：${String(e?.message || e)}`) }
+  }
+  setImmediate(() => { void refreshEmbedding() })
+  settings.watch(() => { void refreshEmbedding() })
+
   // ---- 1. turn-stopping 捕获 ----
   const pendingEvents = new Map() // sessionId -> 最新一份事件快照
   const queued = new Set()
@@ -394,7 +409,7 @@ export function apply(ctx, config) {
   }
   const stateFor = (sid) => {
     const k = String(sid || 'default').slice(0, 80)
-    if (!recallState.has(k)) recallState.set(k, { text: '', at: 0, lastInjectedKey: '', injected: new Set() })
+    if (!recallState.has(k)) recallState.set(k, { text: '', at: 0, lastInjectedKey: '', injected: new Set(), queryEmbedding: null, queryEmbeddingSeq: 0 })
     // 防止长期运行内存膨胀：超过 64 个会话淘汰最旧的
     if (recallState.size > 64) recallState.delete(recallState.keys().next().value)
     return recallState.get(k)
@@ -424,6 +439,21 @@ export function apply(ctx, config) {
     touchSession(k)
     const st = stateFor(k)
     st.text = t.slice(0, 600); st.at = Date.now()
+    st.queryEmbedding = null
+    st.queryEmbeddingSeq = (st.queryEmbeddingSeq || 0) + 1
+    if (embeddingRuntime.status().status !== 'ready') return
+    const seq = st.queryEmbeddingSeq
+    const textSnapshot = st.text
+    const atSnapshot = st.at
+    void (async () => {
+      try {
+        const r = await embeddingRuntime.embedQuery(textSnapshot)
+        if (!r || r.ok !== true) return
+        if (recallState.get(k) !== st) return
+        if (st.queryEmbeddingSeq !== seq || st.text !== textSnapshot || st.at !== atSnapshot) return
+        st.queryEmbedding = { vector: r.vector, model: r.model, dim: r.dim }
+      } catch { /* 查询向量预计算失败退回纯字面 */ }
+    })()
   }
   // 实时捕获用户消息（session/event 的签名在不同 DSH 版本可能不同 → 宽容解析，绝不打断宿主）
   try {
@@ -467,7 +497,7 @@ export function apply(ctx, config) {
     const minScore = Number(cfg.injectMinScore) || 0.4
     let rawHits = []
     try {
-      rawHits = search(vaultDir(), q, {
+      const searchOpts = {
         // 多取几条候补：已经注入过的条目会被过滤，靠后的新条目仍有机会补进来
         limit: Math.min(10, cfgLimit + 4),
         minScore,
@@ -479,7 +509,15 @@ export function apply(ctx, config) {
         // 宁可漏掉也不要把「有点关系」的记忆塞进提示；显式 recall 另用更低阈值。
         vector: cfg.vectorRecall !== false,
         vectorMin: 0.6,
-      })
+      }
+      const rt = embeddingRuntime.status()
+      const qe = st.queryEmbedding
+      if (rt && rt.status === 'ready' && qe && qe.model === rt.model && qe.dim === rt.dim) {
+        searchOpts.embeddingVector = qe.vector
+        searchOpts.embeddingModel = qe.model
+        searchOpts.embeddingDim = qe.dim
+      }
+      rawHits = search(vaultDir(), q, searchOpts)
     } catch { return '' }
     if (!rawHits.length) return ''
     // 先滤掉本会话已注入的 id，再折叠相近条目：否则已注入的代表 A 会把相似的新条目 B 折进 A 后一起被滤掉。
@@ -606,11 +644,12 @@ export function apply(ctx, config) {
         const limit = Math.min(Math.max(Number(args.limit) || Number(cfg.recallLimit) || 5, 1), 20)
         // 多取一批再折叠，避免几条重复条目折叠后把结果撑不满 limit
         const fetchLimit = Math.min(40, Math.max(limit * 2, limit + 4))
-        const scan = (q) => search(root, q, {
+        const scan = (q) => embeddingRuntime.search(q, {
           layers: ['ltm', 'stm'], limit: fetchLimit, minScore: Number(cfg.recallMinScore) || 0.35,
           vector: cfg.vectorRecall !== false,
+          root,
         })
-        let hits = scan(query)
+        let hits = await scan(query)
         let expanded = false
         // 语义扩写（默认关）：只在结果不足时补一轮，且必须显式配了 Provider（出站）
         if (cfg.semanticRecall === true && hits.length < 3 && String(cfg.captureProvider || '').trim()) {
@@ -619,7 +658,7 @@ export function apply(ctx, config) {
           if (llm && routes[0]) {
             const alts = await expandQuery(llm, routes[0], query).catch(() => [])
             if (alts.length) {
-              const lists = alts.map((q) => scan(q))
+              const lists = await Promise.all(alts.map((q) => scan(q)))
               const merged = mergeHits(hits, lists)
               expanded = merged.some((h) => h._viaExpansion)
               hits = merged
@@ -970,7 +1009,24 @@ export function apply(ctx, config) {
     }, 10 * 60_000)
     if (typeof backupTimer.unref === 'function') backupTimer.unref()
 
-    return () => { stopped = true; clearTimeout(sweepTimer); clearInterval(personaTimer); clearInterval(patrolTimer); clearInterval(backupTimer) }
+    // embedding 增量索引检查：低频（5 分钟）且仅显式开启时触发；未开启时零成本。
+    const embeddingIndexTimer = setInterval(() => {
+      try {
+        if (cfgNow().embeddingEnabled !== true) return
+        void Promise.resolve(embeddingRuntime.ensureIndex()).catch(() => {})
+      } catch { /* 索引检查失败不影响主循环 */ }
+    }, 5 * 60_000)
+    if (typeof embeddingIndexTimer.unref === 'function') embeddingIndexTimer.unref()
+
+    return () => {
+      stopped = true
+      clearTimeout(sweepTimer)
+      clearInterval(personaTimer)
+      clearInterval(patrolTimer)
+      clearInterval(backupTimer)
+      clearInterval(embeddingIndexTimer)
+      try { embeddingRuntime.dispose() } catch { /* 释放失败无妨 */ }
+    }
   }, 'memory-lattice: timers')
 
   // ---- 5. API 路由 ----
@@ -982,6 +1038,7 @@ export function apply(ctx, config) {
     // 于是新加的接口（如 /providers）在热重载后根本不存在）。
     const handler = createApi({
         vaultDir,
+        searchWithEmbedding: (rootArg, queryArg, opts) => embeddingRuntime.search(queryArg, { ...(opts || {}), root: rootArg }),
         sessionToken: API_SESSION_TOKEN,
         version: versionRef,
         getSettings: settings.get,

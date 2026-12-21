@@ -42,7 +42,7 @@ const cases = [
   { name: '清理不按前缀过滤（会删掉用户自己的文件）', file: 'lib/backup.js', from: "  const mine = entries.filter((f) => f.startsWith(BACKUP_PREFIX) && f.endsWith('.json'))", to: '  const mine = entries // mutated: 不区分前缀，全当备份删', expect: '清理不动用户的其他文件' },
   { name: '自动备份改成默认开启', file: 'index.js', from: '  backupAuto: z.boolean().default(false),', to: '  backupAuto: z.boolean().default(true),', expect: '自动备份默认关闭' },
   { name: '口令字段塞进配置 schema（落盘）', file: 'index.js', from: '  backupEncrypt: z.boolean().default(false),', to: "  backupEncrypt: z.boolean().default(false),\n  backupPassphrase: z.string().default(''),", expect: '配置 schema 里没有任何口令字段' },
-  { name: '自动备份定时器不被清理（泄漏）', file: 'index.js', from: 'clearInterval(patrolTimer); clearInterval(backupTimer) }', to: 'clearInterval(patrolTimer) }', expect: '自动备份定时器 unref' },
+  { name: '自动备份定时器不被清理（泄漏）', file: 'index.js', from: '      clearInterval(patrolTimer)\n      clearInterval(backupTimer)\n      clearInterval(embeddingIndexTimer)', to: '      clearInterval(patrolTimer)\n      clearInterval(embeddingIndexTimer)', expect: '自动备份定时器 unref' },
   // 交付纪律（发布链路 / 文档数量不漂移）
   { name: '工作流 action 退回可移动的 tag', file: '.github/workflows/publish.yml', from: "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0", to: "      - uses: actions/checkout@v4", expect: '工作流里的 action 都固定到 commit SHA' },
   { name: '发布工作流设了 registry-url（OIDC 被顶掉）', file: '.github/workflows/publish.yml', from: "          node-version: '22'", to: "          node-version: '22'\n          registry-url: 'https://registry.npmjs.org'", expect: '发布工作流不设 registry-url' },
@@ -131,7 +131,7 @@ const cases = [
   { name: '游标过期清理被去掉', file: 'index.js', from: "try { pruneCaptureCursors(vaultDir()) } catch { /* 游标清理失败无妨 */ }", to: "try { } catch { /* 游标清理失败无妨 */ }", expect: '捕获游标清理接入定时任务' },
   { name: '向量索引又提前改签名', file: 'lib/vectors.js', from: '      if (sig !== hit.sig) scheduleBuild(root)', to: '      if (sig !== hit.sig) { hit.sig = sig; scheduleBuild(root) }', expect: '向量索引重建失败可重试且 clear 清 waiters' },
   { name: '多会话又回退到最近活跃会话', file: 'index.js', from: 'if (activeSessions.size === 1) return activeSessions.values().next().value', to: 'if (activeSessions.size >= 1) return activeSessions.values().next().value', expect: '自动召回多会话不回退最近活跃会话' },
-  { name: 'sweep 清理又用 clearInterval', file: 'index.js', from: 'stopped = true; clearTimeout(sweepTimer);', to: 'stopped = true; clearInterval(sweepTimer);', expect: 'sweep 定时器动态读取间隔' },
+  { name: 'sweep 清理又用 clearInterval', file: 'index.js', from: '      stopped = true\n      clearTimeout(sweepTimer)', to: '      stopped = true\n      clearInterval(sweepTimer)', expect: 'sweep 定时器动态读取间隔' },
   { name: '手动备份产出即推进水位', file: 'lib/api.js', from: '        rememberPending(stats.watermark)', to: '        rememberPending(stats.watermark); writeWatermark(root, stats.watermark)', expect: '手动备份产出后水位不推进（等下载确认）' },
   { name: '备份确认接口不写水位', file: 'lib/api.js', from: '        writeWatermark(root, wm)\n        pendingBackupWatermarks.delete(wm)', to: '        pendingBackupWatermarks.delete(wm)', expect: '备份确认后才推进水位' },
   { name: 'CLI 忽略口令参数', file: 'tools/import-export.mjs', from: 'const passphrase = passphraseFromArgs()', to: "const passphrase = ''", expect: 'CLI 导出走统一载荷并支持加密' },
@@ -253,6 +253,12 @@ const cases = [
   { name: '向量哈希不匹配仍参与排序', file: 'lib/store.js', from: 'if (String(row.content_hash) !== sourceHash(memRow)) continue', to: 'if (false) continue', expect: 'stale 哈希/模型/dim 不匹配与损坏 BLOB 安全跳过' },
   { name: '向量表异常不再安全回退', file: 'lib/store.js', from: '      embeddingScores = scoreVecs\n    } catch {\n      embeddingScores = null\n    }', to: '      embeddingScores = scoreVecs\n    } catch (e) {\n      throw e\n    }', expect: 'database 异常或空向量表安全回退' },
   { name: '评测忘记传查询 embedding 向量', file: 'tools/eval-recall.mjs', from: '      embeddingVector: queryEmbedding.vectors[qi],', to: '      embeddingVector: null,', expect: 'eval 基线不变且合成 embedding synonym 提升、冷启动回退一致' },
+  // T1.3b embedding 运行时与插件接线
+  { name: 'embedding runtime 关闭分支被跳过（默认关闭仍创建服务）', file: 'lib/embedding-runtime.js', from: 'if (!norm.enabled) {', to: 'if (false) {', expect: 'embedding runtime 默认 disabled：refresh/embedQuery/search/ensureIndex 零成本回退' },
+  { name: 'embedding runtime ensureIndex 并发不复用 Promise', file: 'lib/embedding-runtime.js', from: 'if (inFlightIndex) return inFlightIndex', to: 'if (false) return inFlightIndex', expect: 'embedding runtime ready：embedQuery/向量救援/ensureIndex 并发复用' },
+  { name: 'embedding runtime 配置切换不重建服务', file: 'lib/embedding-runtime.js', from: "const key = norm.enabled ? JSON.stringify([norm.provider, norm.model, norm.modelPath]) : 'disabled'", to: "const key = norm.enabled ? 'enabled' : 'disabled'", expect: 'embedding runtime 配置切换重建、失败/超时/非法向量回退与 dispose' },
+  { name: '插件自动注入不再校验 runtime ready 与向量 model/dim', file: 'index.js', from: "if (rt && rt.status === 'ready' && qe && qe.model === rt.model && qe.dim === rt.dim) {", to: 'if (qe) {', expect: 'index.js 静态接线：refresh/ensureIndex、查询向量快照、注入校验、recall/定时器/API' },
+  { name: 'API /search 调用 searchWithEmbedding 不再 await', file: 'lib/api.js', from: '? await deps.searchWithEmbedding(root, query, { limit })', to: '? deps.searchWithEmbedding(root, query, { limit })', expect: 'API /search 兼容：searchWithEmbedding await 分支与同步回退、响应与鉴权不变' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
