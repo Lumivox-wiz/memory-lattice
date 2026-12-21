@@ -134,7 +134,7 @@ const cases = [
   { name: 'sweep 清理又用 clearInterval', file: 'index.js', from: '      stopped = true\n      clearTimeout(sweepTimer)', to: '      stopped = true\n      clearInterval(sweepTimer)', expect: 'sweep 定时器动态读取间隔' },
   { name: '手动备份产出即推进水位', file: 'lib/api.js', from: '        rememberPending(stats.watermark)', to: '        rememberPending(stats.watermark); writeWatermark(root, stats.watermark)', expect: '手动备份产出后水位不推进（等下载确认）' },
   { name: '备份确认接口不写水位', file: 'lib/api.js', from: '        writeWatermark(root, wm)\n        pendingBackupWatermarks.delete(wm)', to: '        pendingBackupWatermarks.delete(wm)', expect: '备份确认后才推进水位' },
-  { name: 'CLI 忽略口令参数', file: 'tools/import-export.mjs', from: 'const passphrase = passphraseFromArgs()', to: "const passphrase = ''", expect: 'CLI 导出走统一载荷并支持加密' },
+  { name: 'CLI 忽略环境变量口令', file: 'tools/import-export.mjs', from: "const passphraseFromEnv = () => String(process.env[BACKUP_PASS_ENV] || '').trim()", to: "const passphraseFromEnv = () => ''", expect: 'CLI 导出走统一载荷并支持加密' },
   // 0.2.19 UI/UX
   { name: '深色信息卡 chip 样式又泄漏到全局', file: 'src/client.jsx', from: '.ml-node-card .ml-chip {', to: '.ml-chip {', expect: '浅色状态 chip 不再被深色信息卡样式覆盖' },
   { name: '曲线图例又塞回 SVG 里造成重叠', file: 'src/client.jsx', from: '<div className="ml-curve-legend" aria-hidden="true">', to: '<div className="ml-curve-legend" aria-hidden="true"><span>纵轴：平均强度</span>', expect: '遗忘曲线图例移到图外且坐标标注不重叠' },
@@ -334,6 +334,10 @@ const cases = [
   { name: '自动导入开关失效（未开启也执行自动导入）', file: 'lib/sync.js', from: '  if (enabled !== true) {\n    return { ok: false, code: "auto-import-disabled", error: "未开启无冲突增量自动导入" }\n  }', to: '  if (false) {\n    return { ok: false, code: "auto-import-disabled", error: "未开启无冲突增量自动导入" }\n  }', expect: 'T3.2b 自动导入守卫：默认关闭、显式开启只导入一次、冲突阻断、API 默认关与鉴权' },
   // T3.2b UI 守卫（1 条新增守卫配一条负向控制）
   { name: '自动导入按钮绕过 /sync/auto-import 改用只读预览', file: 'src/client.jsx', from: "      const r = await api('/sync/auto-import', { method: 'POST', body: { file: src.kind === 'dir' ? src.name : '', passphrase: pass } })", to: "      const r = await api('/sync/preview', { method: 'POST', body: { file: src.kind === 'dir' ? src.name : '', passphrase: pass } })", expect: 'T3.2b UI 守卫：配置项与 i18n 完整、自动导入按钮走 /sync/auto-import 且结果分支齐全、冲突清单渲染与样式齐全、JSX 无硬编码中文' },
+  // T3.3 环境变量口令与定时导出（1 条新增守卫配一条负向控制）
+  { name: 'CLI auto-backup 忽略 --encrypt（明文落盘）', file: 'tools/import-export.mjs', from: "      encrypt: has('encrypt'),", to: '      encrypt: false,', expect: 'T3.3 环境变量口令与定时导出：CLI 忽略口令参数、只读环境变量、明文/加密导出、预览与 auto-backup 加密/缺口令不写盘' },
+  // T3.3 同步 CLI 列表/预览/导入/冲突/锁（1 条新增守卫配一条负向控制）
+  { name: 'CLI sync-import 跳过确认直接写库', file: 'tools/import-export.mjs', from: "    if (!has('confirm-import')) {", to: '    if (false) {', expect: 'T3.3 同步 CLI：列表只认自家文件与元数据、只读预览、确认导入/幂等跳过、冲突与导入锁、加密预览及静态守卫' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

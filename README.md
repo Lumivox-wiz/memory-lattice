@@ -250,9 +250,39 @@ A concise English quick start; the detailed documentation above is in Chinese.
 命令行玩家也可以不碰界面：
 
 ```bash
-node tools/import-export.mjs --export backup.json                       # 导出
+# 口令只从环境变量读取（CLI 不接收口令参数；未设置则明文导出/备份）
+# $env:MEMORY_LATTICE_BACKUP_PASSPHRASE = "your-long-passphrase"   # PowerShell 当前会话示例
+node tools/import-export.mjs --export backup.json                       # 导出（设置了环境变量即加密）
 node tools/import-export.mjs --import backup.json --mode merge --dry-run  # 预览导入
+node tools/import-export.mjs --auto-backup --sync-dir "D:\Sync\memory-lattice" --encrypt --keep 7
+node tools/import-export.mjs --sync-list --sync-dir "D:\Sync\memory-lattice"
+node tools/import-export.mjs --sync-preview --sync-dir "D:\Sync\memory-lattice"
+node tools/import-export.mjs --sync-import --confirm-import --sync-dir "D:\Sync\memory-lattice"
 ```
+
+- **口令**：只来自环境变量 `MEMORY_LATTICE_BACKUP_PASSPHRASE`，命令行不接受口令参数，日志不打印口令；要求加密但口令不足 8 字符或未设置时，不会写明文备份，也不推进水位。
+- **命令分工**：`--auto-backup` 复用 `runAutoBackup`（与界面自动备份同一套水位 / 保留 / 加密逻辑）；`--sync-list` 只列自家 `memory-lattice-backup-*.json` 与只读元数据；`--sync-preview` 只读预览、不写库；`--sync-import` 必须显式加 `--confirm-import` 才写库，未加时只预览并返回非 0；冲突或来源不同时不覆盖（返回退出码 2）。`--sync-dir` 可省略，默认用库内 `backups/`；外部目录必须已存在且为目录。
+- **退出码**：`0` 成功 / 无冲突；`1` 参数、IO、预览、导入、加密缺口令、锁冲突等错误；`2` 发现冲突或来源不同，需人工处理。
+- **同步边界**：严禁同步 `memory-lattice.db`、`-wal`、`-shm` 或整个数据目录；同步盘只放 `memory-lattice-backup-*.json`（建议用单独的同步文件夹，并让同步客户端排除数据库目录）。不做常驻 daemon，DSH 关闭时由外部计划任务触发。
+
+### Windows 计划任务示例
+
+用当前用户环境变量保存口令（不要写进任务命令行或脚本明文）：
+
+```powershell
+setx MEMORY_LATTICE_BACKUP_PASSPHRASE "your-long-passphrase"
+```
+
+> 这会保存到当前 Windows 账户环境变量，需保证账户安全；也可在任务计划程序里用受控方式注入；不要提交或截图口令。
+
+创建每日自动备份任务（按实际仓库路径修改）：
+
+```powershell
+schtasks /Create /TN "Memory Lattice Auto Backup" /SC DAILY /ST 09:00 /TR "node \"F:\Project\Plugin Customization\dsh-memory-lattice\tools\import-export.mjs\" --vault \"%USERPROFILE%\.dsh\memory-lattice\" --sync-dir \"D:\Sync\memory-lattice\" --auto-backup --encrypt --keep 7"
+```
+
+- 任务用当前账户运行以读取环境变量；可用 `schtasks /Run /TN "Memory Lattice Auto Backup"` 手动验证；频率可改为 `/SC HOURLY` 等。
+- 同步导入建议先 `--sync-preview` 人工确认，再执行 `--sync-import --confirm-import`；不要把自动导入接到未经审核的共享目录。
 
 ## 两种语义召回
 
@@ -341,8 +371,8 @@ DSH 启动时会补跑关闭期间错过的夜巡、自动备份与人格合成�
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 563 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（260 条）
+npm test               # 565 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（262 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 

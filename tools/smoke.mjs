@@ -2378,10 +2378,11 @@ console.log('\n[20] remaining defect fixes')
   const cliPath = new URL('../tools/import-export.mjs', import.meta.url)
   const cliPathStr = decodeURIComponent(cliPath.pathname.replace(/^\/([A-Za-z]:)/, '$1'))
   const cliPass = 'correct horse battery'
-  const expRun = spawnSync(process.execPath, [cliPathStr, '--export', cliOut, '--vault', cliRoot, '--passphrase', cliPass], { encoding: 'utf8' })
+  const cliEnv = { ...process.env, [backup.BACKUP_PASS_ENV]: cliPass }
+  const expRun = spawnSync(process.execPath, [cliPathStr, '--export', cliOut, '--vault', cliRoot], { encoding: 'utf8', env: cliEnv })
   const expRaw = existsSync(cliOut) ? readFileSync(cliOut, 'utf8') : ''
   check('CLI 导出走统一载荷并支持加密', expRun.status === 0 && backup.isEncryptedEnvelope(expRaw) && !expRaw.includes('CLI 加密正文'), JSON.stringify({ status: expRun.status, err: String(expRun.stderr || '').slice(0, 200) }))
-  const impRun = spawnSync(process.execPath, [cliPathStr, '--import', cliOut, '--vault', cliTarget, '--dry-run', '--mode', 'skip', '--passphrase', cliPass], { encoding: 'utf8' })
+  const impRun = spawnSync(process.execPath, [cliPathStr, '--import', cliOut, '--vault', cliTarget, '--dry-run', '--mode', 'skip'], { encoding: 'utf8', env: cliEnv })
   check('CLI 导入可解密加密备份并预览', impRun.status === 0 && /共 1 条/.test(String(impRun.stdout || '')), JSON.stringify({ status: impRun.status, out: String(impRun.stdout || '').slice(0, 200), err: String(impRun.stderr || '').slice(0, 200) }))
   rmSync(cliOut, { force: true })
 }
@@ -6069,6 +6070,211 @@ console.log('\n[46] T3.2b auto import and conflict list UI guards')
       autoImportUiLen: autoImportUi.length, conflictUiLen: conflictUi.length, conflictCssLen: conflictCss.length,
       zhUiKeys, enUiKeys,
     }))
+}
+
+// ============ 47. T3.3 环境变量口令与定时导出 ============
+console.log('\n[47] T3.3 env passphrase & scheduled export')
+{
+  const cliSrc = readFileSync(new URL('../tools/import-export.mjs', import.meta.url), 'utf8')
+  const cliPathStr = fileURLToPath(new URL('../tools/import-export.mjs', import.meta.url))
+  const cliPass = 'correct horse battery'
+  const baseEnv = { ...process.env }
+  delete baseEnv[backup.BACKUP_PASS_ENV]
+  delete baseEnv.MEMORY_LATTICE_DIR
+  const envWithPass = { ...baseEnv, [backup.BACKUP_PASS_ENV]: cliPass }
+  const runCli = (args, env) => spawnSync(process.execPath, [cliPathStr, ...args], { encoding: 'utf8', env })
+  const cliStaticOk = cliSrc.includes("const passphraseFromEnv = () => String(process.env[BACKUP_PASS_ENV] || '').trim()")
+    && !/arg\(\s*['"]passphrase['"]\s*\)/.test(cliSrc)
+    && cliSrc.includes("from '../lib/backup.js'")
+    && cliSrc.includes("from '../lib/sync.js'")
+    && cliSrc.includes("from '../lib/importer.js'")
+
+  const roots = []
+  const dirs = []
+  const mkTmp = (prefix) => { const d = mkdtempSync(path.join(tmpdir(), prefix)); dirs.push(d); return d }
+  try {
+    const root = mkTmp('ml-t33-env-root-')
+    roots.push(root)
+    const outDir = mkTmp('ml-t33-env-out-')
+    const target = mkTmp('ml-t33-env-target-')
+    roots.push(target)
+    store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: 'T33 环境变量口令', body: 'T33 明文正文', status: 'active' })
+
+    const plainOut = path.join(outDir, 'plain.json')
+    const plainRun = runCli(['--export', plainOut, '--vault', root, '--passphrase', 'ignored-pass'], baseEnv)
+    const plainRaw = existsSync(plainOut) ? readFileSync(plainOut, 'utf8') : ''
+    const plainOk = plainRun.status === 0 && plainRaw.length > 0 && !backup.isEncryptedEnvelope(plainRaw)
+      && String(plainRun.stdout || '').includes('明文')
+
+    const encOut = path.join(outDir, 'enc.json')
+    const encRun = runCli(['--export', encOut, '--vault', root], envWithPass)
+    const encRaw = existsSync(encOut) ? readFileSync(encOut, 'utf8') : ''
+    const encOk = encRun.status === 0 && backup.isEncryptedEnvelope(encRaw) && !encRaw.includes('T33 明文正文')
+
+    const dryOkRun = runCli(['--import', encOut, '--vault', target, '--dry-run'], envWithPass)
+    const dryNoPassRun = runCli(['--import', encOut, '--vault', target, '--dry-run'], baseEnv)
+    const dryOk = dryOkRun.status === 0 && /共 1 条/.test(String(dryOkRun.stdout || ''))
+    const dryFailOk = dryNoPassRun.status === 1 && /预览失败/.test(String(dryNoPassRun.stderr || ''))
+
+    const root2 = mkTmp('ml-t33-env-root2-')
+    roots.push(root2)
+    const syncDir = mkTmp('ml-t33-env-sync-')
+    store.writeMemory(root2, { layer: 'ltm', kind: 'knowledge', title: 'T33 定时备份', body: 'T33 定时备份正文', status: 'active' })
+    const autoRun = runCli(['--auto-backup', '--encrypt', '--sync-dir', syncDir, '--vault', root2], envWithPass)
+    const autoFiles = readdirSync(syncDir).filter((n) => /^memory-lattice-backup-.*\.json$/.test(n))
+    const autoRaw = autoFiles.length ? readFileSync(path.join(syncDir, autoFiles[0]), 'utf8') : ''
+    const wm2 = backup.readWatermark(root2)
+    const autoOk = autoRun.status === 0 && autoFiles.length === 1 && backup.isEncryptedEnvelope(autoRaw) && !!wm2
+
+    const root3 = mkTmp('ml-t33-env-root3-')
+    roots.push(root3)
+    const syncDir2 = mkTmp('ml-t33-env-sync2-')
+    store.writeMemory(root3, { layer: 'ltm', kind: 'knowledge', title: 'T33 缺口令', body: 'T33 缺口令正文', status: 'active' })
+    const autoNoPass = runCli(['--auto-backup', '--encrypt', '--sync-dir', syncDir2, '--vault', root3], baseEnv)
+    const autoNoPassOk = autoNoPass.status === 1
+      && String(autoNoPass.stderr || '').includes(backup.BACKUP_PASS_ENV)
+      && readdirSync(syncDir2).length === 0
+      && backup.readWatermark(root3) === ''
+
+    check('T3.3 环境变量口令与定时导出：CLI 忽略口令参数、只读环境变量、明文/加密导出、预览与 auto-backup 加密/缺口令不写盘',
+      cliStaticOk && plainOk && encOk && dryOk && dryFailOk && autoOk && autoNoPassOk,
+      JSON.stringify({
+        cliStaticOk, plainOk, encOk, dryOk, dryFailOk, autoOk, autoNoPassOk,
+        plainStatus: plainRun.status, encStatus: encRun.status,
+        dryStatus: dryOkRun.status, dryNoPassStatus: dryNoPassRun.status,
+        autoStatus: autoRun.status, autoNoPassStatus: autoNoPass.status,
+        autoFiles, wm2, autoNoPassErr: String(autoNoPass.stderr || '').slice(0, 200),
+      }))
+  } finally {
+    for (const r of roots) { try { closeDb(r) } catch {} }
+    for (const d of dirs) { try { rmSync(d, { recursive: true, force: true }) } catch {} }
+  }
+}
+
+// ============ 48. T3.3 同步 CLI 列表/预览/导入/冲突/锁 ============
+console.log('\n[48] T3.3 sync CLI list/preview/import/conflict/lock')
+{
+  const cliSrc = readFileSync(new URL('../tools/import-export.mjs', import.meta.url), 'utf8')
+  const cliPathStr = fileURLToPath(new URL('../tools/import-export.mjs', import.meta.url))
+  const cliPass = 'correct horse battery'
+  const baseEnv = { ...process.env }
+  delete baseEnv[backup.BACKUP_PASS_ENV]
+  delete baseEnv.MEMORY_LATTICE_DIR
+  const envWithPass = { ...baseEnv, [backup.BACKUP_PASS_ENV]: cliPass }
+  const runCli = (args, env = baseEnv) => spawnSync(process.execPath, [cliPathStr, ...args], { encoding: 'utf8', env })
+  const countMemories = (r) => store.listPage(r, { status: '*', limit: 200 }).total
+  const staticOk = !cliSrc.includes('DatabaseSync')
+    && cliSrc.includes('applyImport')
+    && cliSrc.includes('previewSyncFile')
+    && cliSrc.includes('listSyncFiles')
+
+  const roots = []
+  const dirs = []
+  const mkTmp = (prefix) => { const d = mkdtempSync(path.join(tmpdir(), prefix)); dirs.push(d); return d }
+  let lock = null
+  try {
+    const root = mkTmp('ml-t33-sync-root-')
+    roots.push(root)
+    const syncDir = mkTmp('ml-t33-sync-dir-')
+    const nowIso = new Date(now).toISOString()
+    const payload = {
+      format: 'memory-lattice-export/v3',
+      libraryId: 'lib-t33-cli',
+      memories: [{
+        title: 'T33同步条目', body: 'T33同步正文', kind: 'knowledge', layer: 'ltm', status: 'active',
+        updated_at: nowIso, created_at: nowIso,
+      }],
+    }
+    const plainName = 'memory-lattice-backup-t33-plain.json'
+    writeFileSync(path.join(syncDir, plainName), JSON.stringify(payload, null, 2))
+    for (const n of ['memory-lattice.db', 'memory-lattice.db-wal', 'memory-lattice.db-shm', 'other.json', 'memory-lattice-notes.json']) {
+      writeFileSync(path.join(syncDir, n), 'foreign-' + n)
+    }
+
+    const listRun = runCli(['--sync-list', '--vault', root, '--sync-dir', syncDir])
+    const listOut = String(listRun.stdout || '')
+    const listOk = listRun.status === 0
+      && listOut.includes('t33-plain') && listOut.includes('plain') && listOut.includes('readable')
+      && !listOut.includes('other.json') && !listOut.includes('memory-lattice.db')
+      && listOut.includes('文件总数 1 个')
+
+    const previewRun = runCli(['--sync-preview', '--vault', root, '--sync-dir', syncDir])
+    const previewOut = String(previewRun.stdout || '')
+    const previewOk = previewRun.status === 0
+      && previewOut.includes('共 1 条') && previewOut.includes('新建 1')
+      && countMemories(root) === 0
+
+    const noConfirmRun = runCli(['--sync-import', '--vault', root, '--sync-dir', syncDir])
+    const noConfirmOk = noConfirmRun.status === 1
+      && String(noConfirmRun.stdout || '').includes('预览模式')
+      && countMemories(root) === 0
+
+    const importRun = runCli(['--sync-import', '--confirm-import', '--vault', root, '--sync-dir', syncDir])
+    const afterImport = store.listPage(root, { status: '*', limit: 200 })
+    const importOk = importRun.status === 0
+      && afterImport.total === 1
+      && afterImport.items.some((m) => m.title === 'T33同步条目')
+
+    const againRun = runCli(['--sync-import', '--confirm-import', '--vault', root, '--sync-dir', syncDir])
+    const againOk = againRun.status === 0 && countMemories(root) === 1
+
+    const built = backup.buildPayload(root).payload
+    const conflictPayload = JSON.parse(JSON.stringify(built))
+    conflictPayload.memories = conflictPayload.memories.map((m) => ({ ...m, title: m.title + '（冲突）' }))
+    const conflictName = 'memory-lattice-backup-t33-conflict.json'
+    writeFileSync(path.join(syncDir, conflictName), JSON.stringify(conflictPayload, null, 2))
+    const conflictPreview = runCli(['--sync-preview', '--vault', root, '--sync-dir', syncDir, '--file', conflictName])
+    const conflictPreviewOut = String(conflictPreview.stdout || '')
+    const conflictPreviewOk = conflictPreview.status === 2
+      && (conflictPreviewOut.includes('冲突') || conflictPreviewOut.includes('conflict'))
+    const conflictImport = runCli(['--sync-import', '--confirm-import', '--vault', root, '--sync-dir', syncDir, '--file', conflictName])
+    const afterConflict = store.listPage(root, { status: '*', limit: 200 })
+    const conflictOk = conflictImport.status === 2
+      && afterConflict.total === 1
+      && afterConflict.items.some((m) => m.title === 'T33同步条目')
+
+    lock = importer.acquireImportLock(root, { now })
+    const lockPayload = JSON.parse(JSON.stringify(built))
+    lockPayload.memories = [...lockPayload.memories, {
+      title: 'T33锁冲突条目', body: 'T33锁冲突正文', kind: 'knowledge', layer: 'ltm', status: 'active',
+      created_at: nowIso, updated_at: nowIso,
+    }]
+    const lockName = 'memory-lattice-backup-t33-lock.json'
+    writeFileSync(path.join(syncDir, lockName), JSON.stringify(lockPayload, null, 2))
+    const lockRun = runCli(['--sync-import', '--confirm-import', '--vault', root, '--sync-dir', syncDir, '--file', lockName])
+    const lockOut = String(lockRun.stdout || '') + String(lockRun.stderr || '')
+    const lockOk = lock && lock.ok === true && lockRun.status === 1
+      && (lockOut.includes('另一个导入') || lockOut.includes('IMPORT_LOCKED') || lockOut.includes('导入锁'))
+      && countMemories(root) === 1
+    importer.releaseImportLock(lock)
+    lock = null
+
+    const encBuilt = backup.buildPayload(root).payload
+    const encName = 'memory-lattice-backup-t33-enc.json'
+    writeFileSync(path.join(syncDir, encName), backup.encryptPayload(encBuilt, cliPass))
+    const encPreviewWithPass = runCli(['--sync-preview', '--vault', root, '--sync-dir', syncDir, '--file', encName], envWithPass)
+    const encPreviewNoPass = runCli(['--sync-preview', '--vault', root, '--sync-dir', syncDir, '--file', encName], baseEnv)
+    const encOk = encPreviewWithPass.status === 0 && encPreviewNoPass.status === 1
+
+    check('T3.3 同步 CLI：列表只认自家文件与元数据、只读预览、确认导入/幂等跳过、冲突与导入锁、加密预览及静态守卫',
+      staticOk && listOk && previewOk && noConfirmOk && importOk && againOk
+      && conflictPreviewOk && conflictOk && lockOk && encOk,
+      JSON.stringify({
+        staticOk, listOk, previewOk, noConfirmOk, importOk, againOk,
+        conflictPreviewOk, conflictOk, lockOk, encOk,
+        statuses: {
+          list: listRun.status, preview: previewRun.status, noConfirm: noConfirmRun.status,
+          import: importRun.status, again: againRun.status, conflictPreview: conflictPreview.status,
+          conflictImport: conflictImport.status, lock: lockRun.status,
+          encWithPass: encPreviewWithPass.status, encNoPass: encPreviewNoPass.status,
+        },
+        listOut: listOut.slice(0, 400), conflictOut: conflictPreviewOut.slice(0, 200), lockOut: lockOut.slice(0, 200),
+      }))
+  } finally {
+    if (lock) { try { importer.releaseImportLock(lock) } catch {} }
+    for (const r of roots) { try { closeDb(r) } catch {} }
+    for (const d of dirs) { try { rmSync(d, { recursive: true, force: true }) } catch {} }
+  }
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
