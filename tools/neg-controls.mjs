@@ -37,7 +37,7 @@ const cases = [
   { name: '发布清单把 src 与整套 tools 放回去', file: 'package.json', from: '"tools/import-export.mjs",', to: '"src",\n    "tools",\n    "tools/import-export.mjs",', expect: '发布清单只含运行件' },
   { name: '.gitignore 丢掉数据库与密钥模式', file: '.gitignore', from: '.env*\n*.pem\n*.key\n*.db\n*.sqlite\n*.wal\n*.shm\n', to: '.env*\n*.pem\n', expect: '.gitignore 盖住隐私文件模式' },
   // 自动定时备份（默认关 / 口令不落盘 / 目录锁库内 / 只清自家文件）
-  { name: '备份目录越界不回落（可写穿到库外）', file: 'lib/backup.js', from: '  if (inside.startsWith(\'..\') || path.isAbsolute(inside)) return path.join(base, \'backups\')', to: '  if (false) return path.join(base, \'backups\')', expect: '备份目录越界' },
+  { name: '备份目录越界不回落（可写穿到库外）', file: 'lib/backup.js', from: "      if (target === base || rel.startsWith('..') || path.isAbsolute(rel)) fail('backup-dir-outside-vault')", to: "      if (false) fail('backup-dir-outside-vault')", expect: '备份目录越界' },
   { name: '口令缺失时静默降级成明文', file: 'lib/backup.js', from: '      return { ok: false, skipped: \'passphrase-missing\', dir: outDir }', to: '      encrypt = false // mutated: 静默降级成明文', expect: 'passphrase-missing' },
   { name: '清理不按前缀过滤（会删掉用户自己的文件）', file: 'lib/backup.js', from: "  const mine = entries.filter((f) => f.startsWith(BACKUP_PREFIX) && f.endsWith('.json'))", to: '  const mine = entries // mutated: 不区分前缀，全当备份删', expect: '清理不动用户的其他文件' },
   { name: '自动备份改成默认开启', file: 'index.js', from: '  backupAuto: z.boolean().default(false),', to: '  backupAuto: z.boolean().default(true),', expect: '自动备份默认关闭' },
@@ -312,6 +312,12 @@ const cases = [
   { name: '向导自动打开条件被写死为 false（首启向导不再出现）', file: 'src/client.jsx', from: '      if (d.settings && d.settings.onboardingDone !== true) setWizardOpen(true)', to: '      if (false) setWizardOpen(true)', expect: 'T2.2b 向导 UI 结构' },
   { name: '免审模式不再要求二次确认（只勾选即可关闭审核）', file: 'src/client.jsx', from: '    const denyAudit = wizardAuditNone === true && wizardAuditConfirm === true', to: '    const denyAudit = wizardAuditNone === true', expect: 'T2.2b 保存与安全边界' },
   { name: '英文推荐徽标占位符改名（与中文不一致）', file: 'src/i18n.js', from: "'onboarding.providerFound': '{count} provider(s) detected: {names}',", to: "'onboarding.providerFound': '{count} provider(s) detected: {list}',", expect: 'T2.2b i18n 完整性' },
+  // T3.1a 外部同步目录支持（3 条新增守卫各配一条负向控制）
+  { name: '外部目录缺失不再报 backup-dir-missing（被误判成非目录）', file: 'lib/backup.js', from: "          if (!pathExistsSafe(target)) fail('backup-dir-missing')", to: "          if (false) fail('backup-dir-missing')", expect: 'T3.1a 备份目录解析' },
+  { name: '已存在外部同步目录被拒绝回退（外部目录不可用）', file: 'lib/backup.js', from: "          else { dir = target; external = true; fallback = false; error = '' }", to: "          else { fail('backup-dir-missing') }", expect: 'T3.1a 外部同步目录' },
+  { name: '备份文件名正则丢掉自家前缀（外部目录其他 json 也会被认作备份）', file: 'lib/backup.js', from: "export const BACKUP_FILE_RE = new RegExp('^' + BACKUP_PREFIX", to: "export const BACKUP_FILE_RE = new RegExp('^.*'", expect: 'T3.1a 外部目录清理安全' },
+  // T3.1b 外部备份目录 UI 守卫（1 条新增守卫配一条负向控制）
+  { name: '备份解析目录英文占位符改名（与中文不一致）', file: 'src/i18n.js', from: "    'backup.resolvedDir': 'Resolved folder: {dir}',", to: "    'backup.resolvedDir': 'Resolved folder: {path}',", expect: 'T3.1b 备份面板目录信息：解析目录/内外标签/可写状态/回退告警与错误映射齐全，i18n 与配置提示完整且无硬编码中文' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

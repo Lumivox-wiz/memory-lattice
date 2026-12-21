@@ -152,6 +152,12 @@ const CSS = `
 .ml-schedule-checked { font-size: 11.5px; line-height: 1.5; color: var(--ml-text-2); min-width: 0; overflow-wrap: anywhere; }
 .ml-schedule-error { font-size: 12px; line-height: 1.5; color: var(--ml-warn); background: var(--ml-warn-soft);
   border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); padding: 8px 10px; min-width: 0; overflow-wrap: anywhere; }
+.ml-backup-dir-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.ml-backup-dir-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; align-items: center; }
+.ml-backup-dir-pill { font-size: 11px; line-height: 1.35; padding: 2px 8px; border-radius: var(--ml-radius-pill);
+  border: 1px solid var(--ml-border); background: var(--ml-surface); color: var(--ml-text-2); max-width: 100%; overflow-wrap: anywhere; }
+.ml-backup-dir-warn { font-size: 12px; line-height: 1.5; padding: 8px 10px; border-radius: var(--ml-radius-md);
+  border: 1px solid var(--ml-border); background: var(--ml-warn-soft); color: var(--ml-warn); min-width: 0; overflow-wrap: anywhere; }
 .ml-panel-sub { font-weight: 400; font-size: 11.5px; color: var(--ml-text-2); }
 .ml-panel-head > .ml-panel-sub { margin-left: auto; }
 .ml-overview-subsection { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ml-border); }
@@ -2931,6 +2937,7 @@ function BackupPanel({ cfg }) {
   const [statusErr, setStatusErr] = useState('')
   const [watermark, setWatermark] = useState('')
   const [auto, setAuto] = useState(null)
+  const [dirInfo, setDirInfo] = useState(null)
   const [files, setFiles] = useState([])
   const [autoBusy, setAutoBusy] = useState(false)
   const [autoRes, setAutoRes] = useState(null)
@@ -2948,6 +2955,7 @@ function BackupPanel({ cfg }) {
     setWatermark(d.watermark || '')
     if (d.auto) setAuto(d.auto)
     setFiles(Array.isArray(d.files) ? d.files : [])
+    setDirInfo(d.dirInfo || null)
   }, [])
   // 保存配置后 cfg 会换新对象：顺带刷新自动备份状态（开关/间隔/目录可能刚改过）
   useEffect(() => { loadStatus() }, [loadStatus, cfg])
@@ -2988,6 +2996,13 @@ function BackupPanel({ cfg }) {
   }
   const latestFile = files[0]
   const autoPlainWarn = (auto && auto.enabled && auto.encrypt === false) || (cfg?.settings?.backupAuto === true && cfg?.settings?.backupEncrypt !== true)
+  const dirInfoErrorText = (code) => {
+    if (code === 'backup-dir-outside-vault') return t('backup.dirErr.outsideVault')
+    if (code === 'backup-dir-is-vault') return t('backup.dirErr.isVault')
+    if (code === 'backup-dir-missing') return t('backup.dirErr.missing')
+    if (code === 'backup-dir-not-directory') return t('backup.dirErr.notDirectory')
+    return t('backup.dirErr.unknown', { error: code || t('common.unknownReason') })
+  }
   const kb = (bytes) => formatNumber(Math.max(1, Math.round(bytes / 1024)), lang)
   return (
     <div className="ml-field ml-import">
@@ -3028,6 +3043,20 @@ function BackupPanel({ cfg }) {
               : t('backup.autoStatusOff')}
             {auto.lastAt ? t('backup.autoLast', { time: fmtStamp(auto.lastAt, lang) || auto.lastAt.replace('T', ' ').slice(0, 19) }) : ''}
             <div>{t('backup.autoDir', { dir: auto.dir })}</div>
+          </div>
+        )}
+        {(dirInfo || auto?.dir) && (
+          <div className="ml-backup-dir-info">
+            {(dirInfo?.dir || auto?.dir) && <div className="ml-dim">{t('backup.resolvedDir', { dir: dirInfo?.dir || auto?.dir })}</div>}
+            {dirInfo && (
+              <div className="ml-backup-dir-meta">
+                <span className="ml-backup-dir-pill">{dirInfo.external ? t('backup.dirExternal') : t('backup.dirInternal')}</span>
+                <span className={'ml-backup-dir-pill' + (dirInfo.writable ? '' : ' ml-backup-dir-warn')}>{dirInfo.writable ? t('backup.dirWritable') : t('backup.dirNotWritable')}</span>
+              </div>
+            )}
+            {dirInfo && !dirInfo.ok && dirInfo.fallback && (
+              <div className="ml-backup-dir-warn" role="alert">{t('backup.dirFallback')} {dirInfoErrorText(dirInfo.error)}</div>
+            )}
           </div>
         )}
         {autoPlainWarn && (

@@ -1318,7 +1318,8 @@ console.log('\n[18] 自动定时备份：目录越界回落 / 口令不落盘 / 
   const escaped = backup.resolveBackupDir(root, '../evil-outside')
   check('备份目录越界被回落到库内', escaped === inside && escaped.startsWith(path.resolve(root)), `${escaped} vs ${inside}`)
   check('备份目录留空时用库内 backups', backup.resolveBackupDir(root, '') === path.join(path.resolve(root), 'backups'))
-  check('绝对路径逃出也被回落', backup.resolveBackupDir(root, tmpdir()) === inside, backup.resolveBackupDir(root, tmpdir()))
+  const missingOutside = path.join(tmpdir(), '__ml_missing_backup_dir_t31a__')
+  check('绝对路径不存在也被回落', backup.resolveBackupDir(root, missingOutside) === inside, backup.resolveBackupDir(root, missingOutside))
 
   // ---------- ② 口令缺失：跳过，且一个字节都不写 ----------
   const countFiles = (d) => { try { return readdirSync(d).length } catch { return 0 } }
@@ -5001,6 +5002,243 @@ console.log('\n[38] T2.2b onboarding wizard guards')
     && requiredWizardI18nOk && placeholdersOk && enTextOk && zhTextOk && inSourceTwice
     && wizardTrOk && wizardNoHardcoded,
     JSON.stringify({ zh: zhWizardKeys.length, en: enWizardKeys.length, requiredWizardI18nOk, placeholdersOk, enTextOk, zhTextOk, inSourceTwice, wizardTrCount: wizardTrKeys.length, wizardTrOk, wizardNoHardcoded }))
+}
+
+// ============ 39. T3.1a 外部同步目录支持 ============
+console.log('\n[39] T3.1a external backup dir')
+{
+  const root = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t31a-'))
+  const base = path.resolve(root)
+  const defaultDir = path.join(base, 'backups')
+
+  // ---------- ① 解析/校验纯函数：默认 / 内部相对 / 越界 / 库根 / 祖先 / 外部缺失 / 非目录 / 可写 ----------
+  const def = backup.inspectBackupDir(root, '')
+  const relOk = backup.inspectBackupDir(root, 'sync-out')
+  const relDeep = backup.inspectBackupDir(root, 'nested/sync')
+  const outside = backup.inspectBackupDir(root, '../evil-outside')
+  const rootRel = backup.inspectBackupDir(root, '.')
+  const rootAbs = backup.inspectBackupDir(root, root)
+  const ancestor = backup.inspectBackupDir(root, path.dirname(base))
+  const missingExtPath = path.join(tmpdir(), '__ml_missing_backup_dir_t31a__')
+  const missingExt = backup.inspectBackupDir(root, missingExtPath)
+  writeFileSync(path.join(base, 'not-a-dir.txt'), 'x')
+  const relFile = backup.inspectBackupDir(root, 'not-a-dir.txt')
+  const extFile = backup.inspectBackupDir(root, path.join(base, 'not-a-dir.txt'))
+  mkdirSync(defaultDir, { recursive: true })
+  const defExists = backup.inspectBackupDir(root, '')
+  const safeNoThrow = (() => {
+    try {
+      backup.inspectBackupDir(null, null)
+      backup.inspectBackupDir(root, {})
+      return true
+    } catch { return false }
+  })()
+  check('T3.1a 备份目录解析与校验：默认/内部相对/越界/库根/祖先/外部缺失/非目录/可写状态',
+    safeNoThrow
+    && eq(Object.keys(def).sort(), ['dir', 'error', 'exists', 'external', 'fallback', 'ok', 'requested', 'writable'])
+    && def.ok === true && def.dir === defaultDir && def.requested === '' && def.external === false && def.fallback === false && def.error === ''
+    && defExists.exists === true && defExists.writable === true
+    && relOk.ok === true && relOk.dir === path.join(base, 'sync-out') && relOk.external === false && relOk.fallback === false && relOk.error === '' && relOk.exists === false && relOk.writable === true
+    && relDeep.ok === true && relDeep.dir === path.join(base, 'nested', 'sync') && relDeep.external === false
+    && outside.ok === false && outside.dir === defaultDir && outside.fallback === true && outside.error === 'backup-dir-outside-vault' && outside.writable === false
+    && rootRel.ok === false && rootRel.dir === defaultDir && rootRel.error === 'backup-dir-outside-vault'
+    && rootAbs.ok === false && rootAbs.dir === defaultDir && rootAbs.error === 'backup-dir-is-vault'
+    && ancestor.ok === false && ancestor.dir === defaultDir && ancestor.error === 'backup-dir-is-vault'
+    && missingExt.ok === false && missingExt.dir === defaultDir && missingExt.fallback === true && missingExt.error === 'backup-dir-missing' && missingExt.writable === false && missingExt.exists === false
+    && relFile.ok === false && relFile.dir === defaultDir && relFile.error === 'backup-dir-not-directory'
+    && extFile.ok === false && extFile.dir === defaultDir && extFile.error === 'backup-dir-not-directory'
+    && backup.resolveBackupDir(root, '../evil-outside') === defaultDir
+    && backup.resolveBackupDir(root, 'sync-out') === path.join(base, 'sync-out'),
+    JSON.stringify({ def, relOk, outside, rootRel, rootAbs, ancestor, missingExt, relFile, extFile, safeNoThrow }))
+
+  // ---------- ② 外部合法已存在目录 + API dirInfo + 导入源只按服务端配置 ----------
+  const extDir = mkdtempSync(path.join(tmpdir(), 'memory-lattice-sync-'))
+  const extAbs = path.resolve(extDir)
+  const extInfo = backup.inspectBackupDir(root, extDir)
+  const extResolve = backup.resolveBackupDir(root, extDir)
+  const relCompat = backup.resolveBackupDir(root, 'backups')
+  const relCompatInfo = backup.inspectBackupDir(root, 'backups')
+  store.writeMemory(root, { layer: 'ltm', kind: 'knowledge', title: 'T3.1a 外部备份甲', body: '外部目录同步正文', status: 'active' })
+  const extRun = backup.runAutoBackup(root, { dir: extDir, keep: 3 })
+  const extName = path.basename(extRun.file || '')
+  const extListed = backup.listBackupFiles(extDir)
+  const extHandler = createApi({
+    vaultDir: () => root,
+    sessionToken: 'test-token',
+    getSettings: () => ({ backupDir: extDir, backupAuto: false, backupKeep: 5 }),
+    getLlm: () => null,
+    log: () => {},
+  })
+  const extGet = await callApi(extHandler, '/backup')
+  const di = extGet.body?.dirInfo || {}
+  const extPreview = await callApi(extHandler, '/import/preview', { method: 'POST', body: { file: extName, mode: 'skip' } })
+  const defaultHandler = createApi({
+    vaultDir: () => root,
+    sessionToken: 'test-token',
+    getSettings: () => ({ backupDir: '' }),
+    getLlm: () => null,
+    log: () => {},
+  })
+  const injectPreview = await callApi(defaultHandler, '/import/preview', {
+    method: 'POST', body: { file: extName, mode: 'skip', dir: extDir, backupDir: extDir, path: extDir },
+  })
+  const apiSrc = readFileSync(new URL('../lib/api.js', import.meta.url), 'utf8')
+  const risStart = apiSrc.indexOf('const resolveImportSource = (root, body) => {')
+  const risEnd = risStart >= 0 ? apiSrc.indexOf('const pendingBackupWatermarks', risStart) : -1
+  const risBlock = risStart >= 0 && risEnd > risStart ? apiSrc.slice(risStart, risEnd) : ''
+  check('T3.1a 外部同步目录：已存在外部目录合法/resolve 返回该目录/旧相对配置兼容/API dirInfo 与导入源',
+    extInfo.ok === true && extInfo.dir === extAbs && extInfo.external === true && extInfo.fallback === false && extInfo.error === ''
+    && extInfo.exists === true && extInfo.writable === true
+    && extResolve === extAbs
+    && relCompat === defaultDir && relCompatInfo.ok === true && relCompatInfo.external === false && relCompatInfo.fallback === false && relCompatInfo.dir === defaultDir
+    && extRun.ok === true && path.dirname(path.resolve(extRun.file)) === extAbs && existsSync(path.join(extDir, extName))
+    && extListed.some((f) => f.name === extName)
+    && extGet.code === 200 && extGet.body?.dir === extAbs
+    && Array.isArray(extGet.body?.files) && extGet.body.files.some((f) => f.name === extName)
+    && extGet.body?.auto?.dir === extAbs && extGet.body.auto.enabled === false && extGet.body.auto.keep === 5
+    && eq(Object.keys(di).sort(), ['dir', 'error', 'exists', 'external', 'fallback', 'ok', 'requested', 'writable'])
+    && di.ok === true && di.dir === extAbs && di.requested === extDir && di.external === true && di.fallback === false && di.error === '' && di.exists === true && di.writable === true
+    && extPreview.code === 200 && extPreview.body?.total >= 1
+    && injectPreview.code === 400
+    && risBlock.length > 0 && risBlock.includes("resolveBackupDir(root, cfg.backupDir || '')") && !/body\.(dir|backupDir|path)/.test(risBlock),
+    JSON.stringify({
+      extInfo, extResolve, relCompat, extRun: { ok: extRun.ok, dir: extRun.dir },
+      get: { code: extGet.code, dir: extGet.body?.dir, dirInfo: di, files: extGet.body?.files?.length }, extPreview: extPreview.code, injectPreview: injectPreview.code,
+    }))
+
+  // ---------- ③ 外部目录清理/读取安全：只动自家 .json，绝不碰 DB/WAL/SHM/其他文件 ----------
+  const cleanDir = mkdtempSync(path.join(tmpdir(), 'memory-lattice-clean-'))
+  const ownNames = ['memory-lattice-backup-1.json', 'memory-lattice-backup-2.json', 'memory-lattice-backup-3.json', 'memory-lattice-backup-4.json']
+  ownNames.forEach((n, i) => {
+    writeFileSync(path.join(cleanDir, n), '{"own":true}')
+    utimesSync(path.join(cleanDir, n), new Date(1000 + i * 1000), new Date(1000 + i * 1000))
+  })
+  const foreignNames = ['memory-lattice.db', 'memory-lattice.db-wal', 'memory-lattice.db-shm', 'other.json', 'memory-lattice-notes.json', 'memory-lattice-backup-x.txt']
+  const foreignContent = {}
+  foreignNames.forEach((n, i) => {
+    foreignContent[n] = 'foreign-' + n
+    writeFileSync(path.join(cleanDir, n), foreignContent[n])
+    utimesSync(path.join(cleanDir, n), new Date(500 + i * 10), new Date(500 + i * 10))
+  })
+  const cleanListBefore = backup.listBackupFiles(cleanDir)
+  let ownRead = ''
+  try { ownRead = backup.readBackupFile(cleanDir, ownNames[3]) } catch (e) { ownRead = String(e?.message || e) }
+  const readRejected = (n) => {
+    try { backup.readBackupFile(cleanDir, n); return false } catch (e) { return /不合法/.test(String(e?.message || e)) }
+  }
+  const rejectsOk = ['memory-lattice.db', 'memory-lattice.db-wal', 'memory-lattice.db-shm', 'other.json', 'memory-lattice-notes.json', 'memory-lattice-backup-x.txt', '../memory-lattice.db']
+    .every(readRejected)
+  const pr = backup.pruneBackups(cleanDir, 2)
+  const cleanListAfter = backup.listBackupFiles(cleanDir)
+  check('T3.1a 外部目录清理安全：只处理自家 .json，不碰 DB/WAL/SHM 与其他文件，非法名/穿越被拒',
+    cleanListBefore.length === 4 && cleanListBefore.every((f) => ownNames.includes(f.name))
+    && ownRead === '{"own":true}'
+    && rejectsOk
+    && pr.removed.length === 2 && pr.kept === 2
+    && !existsSync(path.join(cleanDir, ownNames[0])) && !existsSync(path.join(cleanDir, ownNames[1]))
+    && existsSync(path.join(cleanDir, ownNames[2])) && existsSync(path.join(cleanDir, ownNames[3]))
+    && foreignNames.every((n) => existsSync(path.join(cleanDir, n)) && readFileSync(path.join(cleanDir, n), 'utf8') === foreignContent[n])
+    && cleanListAfter.length === 2 && cleanListAfter.every((f) => ownNames.slice(2).includes(f.name)),
+    JSON.stringify({ before: cleanListBefore.map((f) => f.name), pr, after: cleanListAfter.map((f) => f.name), rejectsOk, ownRead }))
+}
+
+// ============ 40. T3.1b 外部备份目录 UI 守卫 ============
+console.log('\n[40] T3.1b backup dir UI guards')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const i18nSrc = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8')
+  const zhDict = i18n.MESSAGES['zh-CN']
+  const enDict = i18n.MESSAGES.en
+  const placeholderSet = (s) => [...String(s ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+
+  const loadStatusStart = clientSrc.indexOf('const loadStatus = useCallback(async (manual = false) => {')
+  const loadStatusEnd = loadStatusStart >= 0 ? clientSrc.indexOf('\n  }, [])', loadStatusStart) : -1
+  const loadStatusBlock = loadStatusStart >= 0 && loadStatusEnd > loadStatusStart ? clientSrc.slice(loadStatusStart, loadStatusEnd) : ''
+  const dirStateOk = clientSrc.includes('const [dirInfo, setDirInfo]')
+    && loadStatusBlock.length > 0
+    && loadStatusBlock.includes('if (!d.ok) {')
+    && loadStatusBlock.includes('setDirInfo(d.dirInfo || null)')
+    && loadStatusBlock.indexOf('setDirInfo(d.dirInfo || null)') > loadStatusBlock.indexOf('if (!d.ok) {')
+
+  const dirUiStart = clientSrc.indexOf('className="ml-backup-dir-info"')
+  const dirUiEnd = dirUiStart >= 0 ? clientSrc.indexOf('{autoPlainWarn && (', dirUiStart) : -1
+  const dirUi = dirUiStart >= 0 && dirUiEnd > dirUiStart ? clientSrc.slice(dirUiStart, dirUiEnd) : ''
+  const dirUiOk = dirUi.length > 0
+    && /t\('backup\.resolvedDir',\s*\{\s*dir:/.test(dirUi)
+    && /dirInfo\.external\s*\?\s*t\('backup\.dirExternal'\)\s*:\s*t\('backup\.dirInternal'\)/.test(dirUi)
+    && /dirInfo\.writable\s*\?\s*t\('backup\.dirWritable'\)\s*:\s*t\('backup\.dirNotWritable'\)/.test(dirUi)
+    && /dirInfo\s*&&\s*!dirInfo\.ok\s*&&\s*dirInfo\.fallback/.test(dirUi)
+    && dirUi.includes('role="alert"')
+    && dirUi.includes("t('backup.dirFallback')")
+    && !/[\u4e00-\u9fff]/.test(dirUi)
+
+  const mapStart = clientSrc.indexOf('const dirInfoErrorText = (code) => {')
+  const mapEnd = mapStart >= 0 ? clientSrc.indexOf('  const kb = (bytes)', mapStart) : -1
+  const mapSrc = mapStart >= 0 && mapEnd > mapStart ? clientSrc.slice(mapStart, mapEnd) : ''
+  const dirErrPairs = [
+    ['backup-dir-outside-vault', 'outsideVault'],
+    ['backup-dir-is-vault', 'isVault'],
+    ['backup-dir-missing', 'missing'],
+    ['backup-dir-not-directory', 'notDirectory'],
+  ]
+  const dirErrMapOk = mapSrc.length > 0
+    && dirErrPairs.every(([code, key]) => new RegExp(`code === '${code}'\\)\\s*return t\\('backup\\.dirErr\\.${key}'\\)`).test(mapSrc))
+    && /return t\('backup\.dirErr\.unknown', \{ error: code \|\| t\('common\.unknownReason'\) \}\)/.test(mapSrc)
+
+  const cfgBackupOk = clientSrc.includes('value={form.backupDir}')
+    && clientSrc.includes('setForm({ ...form, backupDir: e.target.value })')
+    && clientSrc.includes("tr('config.backupDirHint')")
+
+  const dirCssStart = clientSrc.indexOf('.ml-backup-dir-info {')
+  const dirCssEnd = dirCssStart >= 0 ? clientSrc.indexOf('.ml-panel-sub {', dirCssStart) : -1
+  const dirCss = dirCssStart >= 0 && dirCssEnd > dirCssStart ? clientSrc.slice(dirCssStart, dirCssEnd) : ''
+  const dirCssClassesOk = ['.ml-backup-dir-info {', '.ml-backup-dir-meta {', '.ml-backup-dir-pill {', '.ml-backup-dir-warn {']
+    .every((c) => dirCss.includes(c))
+  const dirCssVars = [...dirCss.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])
+  const dirCssTokensOk = dirCss.length > 0 && dirCssVars.length > 0
+    && dirCssVars.every((v) => v.startsWith('--ml-'))
+    && !/#[0-9a-fA-F]{3,8}\b/.test(dirCss)
+    && !/\b(?:rgba?|hsla?)\s*\(/.test(dirCss)
+  const dirCssWrapOk = dirCss.includes('flex-wrap: wrap')
+    && dirCss.includes('min-width: 0')
+    && dirCss.includes('overflow-wrap: anywhere')
+  const cssOk = dirCssClassesOk && dirCssTokensOk && dirCssWrapOk
+
+  const cfgSecCount = (clientSrc.match(/className="ml-cfg-sec"/g) || []).length
+
+  const dirI18nKeys = [
+    'backup.resolvedDir', 'backup.dirInternal', 'backup.dirExternal', 'backup.dirWritable', 'backup.dirNotWritable', 'backup.dirFallback',
+    'backup.dirErr.outsideVault', 'backup.dirErr.isVault', 'backup.dirErr.missing', 'backup.dirErr.notDirectory', 'backup.dirErr.unknown',
+  ]
+  const dirKeySet = (dict) => Object.keys(dict).filter((k) => dirI18nKeys.includes(k) || k.startsWith('backup.dirErr.')).sort()
+  const zhDirKeys = dirKeySet(zhDict)
+  const enDirKeys = dirKeySet(enDict)
+  const dirKeysOk = zhDirKeys.length >= dirI18nKeys.length
+    && eq(zhDirKeys, enDirKeys)
+    && dirI18nKeys.every((k) => zhDirKeys.includes(k) && enDirKeys.includes(k))
+  const dirPlaceholdersOk = dirI18nKeys.every((k) => placeholderSet(zhDict[k]) === placeholderSet(enDict[k]))
+    && placeholderSet(zhDict['backup.resolvedDir']) === 'dir'
+    && placeholderSet(enDict['backup.resolvedDir']) === 'dir'
+    && placeholderSet(zhDict['backup.dirErr.unknown']) === 'error'
+    && placeholderSet(enDict['backup.dirErr.unknown']) === 'error'
+  const dirEnTextOk = enDirKeys.every((k) => typeof enDict[k] === 'string' && enDict[k].trim().length > 0 && !/[\u4e00-\u9fff]/.test(enDict[k]))
+  const dirZhTextOk = zhDirKeys.every((k) => typeof zhDict[k] === 'string' && zhDict[k].trim().length > 0)
+  const dirInSource = dirI18nKeys.every((k) => (i18nSrc.match(new RegExp("'" + k.replace(/\./g, '\\.') + "':", 'g')) || []).length === 2)
+  const zhHint = zhDict['config.backupDirHint'] || ''
+  const enHint = enDict['config.backupDirHint'] || ''
+  const dirHintOk = ['backups/', 'memory-lattice-backup-*.json', '同步', '回退'].every((s) => zhHint.includes(s))
+    && ['backups/', 'memory-lattice-backup-*.json', 'sync', 'fall'].every((s) => enHint.includes(s))
+    && (i18nSrc.match(/'config\.backupDirHint':/g) || []).length === 2
+
+  check('T3.1b 备份面板目录信息：解析目录/内外标签/可写状态/回退告警与错误映射齐全，i18n 与配置提示完整且无硬编码中文',
+    dirStateOk && dirUiOk && dirErrMapOk && cfgBackupOk && cssOk && cfgSecCount === 5
+    && dirKeysOk && dirPlaceholdersOk && dirEnTextOk && dirZhTextOk && dirInSource && dirHintOk,
+    JSON.stringify({
+      dirStateOk, dirUiOk, dirErrMapOk, cfgBackupOk, cssOk, cfgSecCount,
+      dirKeysOk, dirPlaceholdersOk, dirEnTextOk, dirZhTextOk, dirInSource, dirHintOk,
+      dirUiLen: dirUi.length, mapLen: mapSrc.length, cssLen: dirCss.length,
+      badVars: dirCssVars.filter((v) => !v.startsWith('--ml-')),
+    }))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
