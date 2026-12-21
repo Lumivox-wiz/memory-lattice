@@ -19,6 +19,8 @@
 > Local-first, **no external services** — the only runtime dependency is DSH's own host-provided `@deepseek-ai/schemastery`; everything else is `node:sqlite` + self-built BM25 / vector index. MIT.
 >
 > **UI language**: Simplified Chinese & English; follows the DSH host language by default, or switch manually in Settings. See **English Usage / Language** below for quick start and language details.
+>
+> **0.3.0 additions**: an optional local embedding channel (experimental, off by default — requires a manually installed runtime package and local model; real-model quality, latency and memory have not been measured), semi-automatic backup-file sync with directory discovery, read-only preview and conflict lists (never syncs the SQLite database directly), batch approve/reject in the review center, a read-only schedule health card with startup catch-up, and a 3-step first-run wizard for fresh installs without interrupting existing users. No config change is required; restart DSH after upgrading.
 
 ![概览](./docs/screenshots/overview.png)
 
@@ -33,7 +35,10 @@
 - **可带走**：加密导出（AES-256-GCM）、增量备份、导入预览、按类型保留策略、整库清除。
 - **删错了能找回**：删除一律先确认、再进回收站；回收站里能恢复到删除前的状态（软删除，不是终态）。
 - **自动脱敏**：写入、导入、编辑、召回与自动注入都会识别 `rpc-secret` / `token` / `password` / `api_key` 等敏感键值（含带引号空格、短值、中文「密码是 / 密钥为」等写法）与常见密钥前缀（`sk-`、`ghp_`、`AKIA`、Bearer/Basic、JWT 等），落库与输出前统一替换为 `[已脱敏]`；旧库首次打开时会一次性迁移脱敏记忆、工作记忆、人格快照、审核日志、捕获游标与旧夜巡报告，API / 导出备份 / 夜巡输出仍会再兜底打码。
-- **双语界面**：简体中文 / English，默认跟随 DSH 宿主语言，可在配置页手动切换并跨重启保留；记忆正文不会自动翻译（详见[界面语言](#界面语言)）。
+- **双语界面**：简体中文 / English，默认跟随 DSH 宿主语言，可在配置页手动切换并跨重启保留；记忆正文与已有快照不会自动翻译。后端生成内容（蒸馏、语义扩写、人格画像、夜巡报告与手动 API）在显式选择 English 时使用英文提示词与模板，`auto`/中文回退简体中文（详见[界面语言](#界面语言)）。
+- **可选本地 embedding（实验性，默认关闭）**：可在配置页启用本地 embedding，缺包、缺模型或加载/推理失败时明确提示并回退现有检索；核心保持零第三方运行时依赖、零出站，不自动安装或下载模型（详见[可选本地 embedding](#可选本地-embedding手动安装)）。真实模型的效果、延迟与内存尚未实测，不构成效果承诺。
+- **更稳的备份与同步**：自动备份开启但未加密时设置页明确警告；备份目录可指向已存在的外部同步目录；从同步/备份目录发现自家备份并只读预览，确认后才导入；导入持有互斥锁并列出冲突清单，可选无冲突自动导入（默认关）；命令行提供定时备份与同步列表/预览/导入入口，口令只从环境变量读取。仍只同步备份 JSON，不直接同步数据库，也不做自动双向合并。
+- **定时任务与审核更顺手**：夜巡、自动备份、人格合成支持 DSH 启动后补跑与概览页调度健康卡；审核中心支持多选批量批准/拒绝（需确认、失败逐条报告）、待审摘要、同名疑似重复与键盘快捷键；全新安装首次打开面板提供 3 步向导，已有用户升级不弹窗，跳过只改完成标记。
 - **运行时只依赖 DSH 自家包**：唯一的依赖是 `@deepseek-ai/schemastery`（由宿主提供）；检索为 `node:sqlite` + 自研 BM25 / 向量索引，内置 UI 跟随 DSH 主题与宿主语言。
 
 ## 安装
@@ -52,7 +57,7 @@ dsh plugin --profile desktop add memory-lattice
 装指定版本、或不想经 npm，直接用 Release 里的预构建包（不用执行构建脚本）：
 
 ```sh
-dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/releases/download/v0.2.21/memory-lattice-0.2.21.tgz
+dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/releases/download/v0.3.0/memory-lattice-0.3.0.tgz
 ```
 
 从源码装也可以（包管理器会询问是否执行构建脚本，选允许）：
@@ -61,7 +66,7 @@ dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/r
 dsh plugin --profile desktop add github:Lumivox-wiz/memory-lattice
 ```
 
-> **兼容性**：DSH `>=0.1.5-alpha.2 <0.4.0-0`，同一版本同时支持 0.2.x 与 0.3.0-rc 线
+> **兼容性**：DSH `>=0.1.5-alpha.2 <0.4.0-0`，同一版本同时支持 DSH 0.2.x 与 DSH 0.3.x（含 0.3.0-rc）线
 > （0.2.17 起，含工具注册、提示词插值、事件形状与 API 路由鉴权的 0.3 适配）。
 > DSH 0.3 本身要求 Node `^24.22.3 || >=26.13.1`，那是宿主的门槛；插件自身仍只需 Node >=22.13。
 
@@ -181,14 +186,12 @@ A concise English quick start; the detailed documentation above is in Chinese.
   文档长度归一、长短查询可比；查询侧另有停用词与单字过滤（`dsh-purge` 同时索引拆分形态）。
   分数再开平方拉平尺度（纯单调变换，排序不变），并加「相对证据门槛」：命中的词里至少有一个
   要承担查询最强信号的 1/3，只靠泛词沾边的不收。
-- **强化节奏**：自动注入只是曝光，只记命中次数不强化；主动召回到期命中才算一次成功复习，间隔越久强化越强（q 3~4）。未到期命中不推进调度，失败只由显式标记触发。
-  已有软上限（strength>2.5 增益递减）与「已很强 + 6 小时内重复命中」的召回折扣，防回声室。
+- **强化节奏与软上限**：自动注入只是曝光，只记命中次数不强化；主动召回到期命中才算一次成功复习，间隔越久强化越强（q 3~4）。未到期命中不推进调度，失败只由显式标记触发。
+  已有软上限（strength>2.5 增益递减）与「已很强（>2）+ 6 小时内重复命中」的召回折扣，防回声室（同几条记忆把所有召回位次占死）。
 - **去重分两层**：写入去重只对 LTM 生效（阈值 0.85，相似未达阈值照常新建并记 `near-dup` 日志，
   不把不同事实拼进同一张卡）；自动捕获另有三层去重覆盖 STM——增量游标（快照只取新增后缀、
   短增量累计到达门槛才捕获）→ 内容指纹（近 7 天精确重复跳过）→ 近重复抑制（近 48h STM 原文
   Dice ≥0.92 跳过），同一轮对话不再每轮重复堆进短期层。
-- **强化有软上限**：强度超过 2.5 后增益递减；已很强（>2）且 6 小时内再次命中的卡在召回时打折——
-  防止「回声室」（同几条记忆把所有召回位次占死）。
 - **召回质量 = 相关性 × 记忆强度 × 到期加权**：到期记忆被主动召回命中算一次成功复习并强化
   （强化前先结算逾期衰减）；自动注入只是曝光、只记命中不强化，未到期命中不推进调度——
   用得越多的记忆越牢，久不用的自然淡去。
@@ -287,14 +290,15 @@ schtasks /Create /TN "Memory Lattice Auto Backup" /SC DAILY /ST 09:00 /TR "node 
 - 任务用当前账户运行以读取环境变量；可用 `schtasks /Run /TN "Memory Lattice Auto Backup"` 手动验证；频率可改为 `/SC HOURLY` 等。
 - 同步导入建议先 `--sync-preview` 人工确认，再执行 `--sync-import --confirm-import`；不要把自动导入接到未经审核的共享目录。
 
-## 两种语义召回
+## 语义召回通道
 
-BM25 是字面匹配，「换个说法就召回不到」是结构性死角。两条互补通道：
+BM25 是字面匹配，「换个说法就召回不到」是结构性死角。两套标准通道与一套可选实验通道互补：
 
 | 通道 | 原理 | 出站 | 默认 |
 |---|---|---|---|
 | **本地向量**（`vectorRecall`） | 分布论语义：**滑窗局部语境**的词-词共现（索引在后台建、按语料签名失效，绝不阻塞提示组装） → PPMI → 符号哈希随机投影（128 维）→ 文档/查询向量余弦（余弦做单调标定后与字面分融合）。语料不足（< 6 条或词表太小）时明确不可用并退回纯字面 | 无 | 开 |
 | **模型扩写**（`semanticRecall`） | 让模型把查询改写成 3–5 条近义短语，分别 BM25 后按 id 合并 | 有（需显式选 Provider） | 关 |
+| **本地模型 embedding**（`embeddingEnabled`，实验性） | 可选本地 ONNX 模型向量作为补充召回通道；可选包与模型由你自行安装，缺包/缺模型/失败自动回退现有检索，不自动下载、不接云端。真实模型效果、延迟与内存尚未实测 | 无 | 关 |
 
 融合规则：字面分 `lex` 夹紧到 [0,1]，语义分按 `1-(1-lex)(1-0.85·sem)` 合并——
 **只加不减**（向量永远不会压低字面命中的分数），且语义单独命中必须过 `vectorMin`（召回 0.32 / 自动注入 0.45）。
@@ -440,6 +444,12 @@ lib/store.js            读写层：可见性常量、BM25 检索、审核状态
 lib/ebbinghaus.js       遗忘引擎：SM-2 强化、池半衰期衰减、STM 过期
 lib/vectors.js          本地向量语义（滑窗共现 + PPMI + 随机投影，后台建索引）
 lib/semantic.js         可选的模型查询扩写（出站，默认关）
+lib/embeddings.js       embedding 抽象层（配置归一、提供方加载、超时保护、安全回退）
+lib/embeddings-local.js 可选本地 embedding 适配器（手动安装的 `@huggingface/transformers` + 本地模型；默认关）
+lib/embed-index.js      embedding 向量表与增量索引（内容哈希、模型切换、清理钩子）
+lib/embedding-runtime.js embedding 运行时（配置刷新、查询向量、混合检索与后台索引调度）
+lib/scheduler.js        定时补跑判定与调度健康纯函数
+lib/sync.js             同步目录发现/只读预览、冲突清单/自动导入
 lib/capture.js          每轮对话 → STM（蒸馏失败降级原文，头尾保留）
 lib/persona.js          人格合成、快照、证据链与排除项
 lib/working.js          工作记忆（待办 / 承诺，先建议后确认）
@@ -451,14 +461,14 @@ lib/api.js              本机 JSON API（会话令牌、同源闸门、限流�
 src/client.jsx          UI：概览 / 记忆 / 审核 / 人格 / 云图 / 配置
 src/graph3d.jsx         记忆星云（canvas 3D 透视、分簇、聚焦）
 src/i18n.js             简体中文 / English 界面字典、日期数字格式化与错误提示本地化
-tools/                  构建、冒烟、负向控制、预览截图、导入导出 CLI
+tools/                  构建、冒烟、负向控制、预览截图、性能基准（bench.mjs）、检索评测（eval-recall.mjs）、前端 E2E（e2e/）、导入导出与同步 CLI（import-export.mjs）
 docs/screenshots/       README 用的截图
 ```
 
 ## 已知未做
 
-1. **真实的 embedding 仍需手动准备，端到端实测尚未完成**。现在是三条召回通道：① BM25 字面；② **本地共现向量**（`vectorRecall`，默认开）——靠「常在同一语境出现」把字面不沾边、但语境相近的条目拉到一起；③ **LLM 查询扩写**（`semanticRecall`，默认关、需配 Provider）——把这句话改写成几条近义/上位短语，各查一遍再合并。都够用，但都建立在**本库语料**上：换个完全没交集的说法还是会漏。要彻底解决得接 embedding 模型，两条路的代价不同：用**本地**模型（如 bge-small-zh，约 23MB）下载后完全离线推理、**记忆内容不出站**，代价是引入一个真正的第三方运行时依赖（不再是「只依赖 DSH 自家包」）；接云端 embedding 才是真正的出站，与「零出站」承诺直接冲突。当前已完成 embedding 抽象层、配置默认值与安全回退、`memory_vectors` 向量表与增量索引层、混合检索核心与合成评测、插件入口接线（`memory_recall` / 自动注入 / API 与后台增量索引），以及**可选本地适配器与手动检查脚本**（见上文「可选本地 embedding（手动安装）」）；云端 embedding 仍未做，**真实本地模型的效果、延迟与内存实测/验证仍待完成**。
-2. **多设备同步目前是单向的**。已经能走通：把库目录（环境变量 `MEMORY_LATTICE_DIR`）放到同步盘目录、并在同步工具里排除 `*.db` / `*-wal` / `*-shm`，开启自动定时备份后 `backups/` 里的备份文件会自动同步出去；另一台机器在「导入 / 迁移」里点**「从备份目录导入」**挑最新一份导进来（增量与加密都支持）。没做的是**自动双向**：冲突合并、后台推送、双向对账都没做，也不打算自己造同步协议 —— 生态里已有 `dsh-backup-sync`（带基线的三方合并）与 `dsh-webdav-sync`（WebDAV 多机一致），但它们同步的是 DSH profile 目录，而本插件的库在 `$DSH_HOME/memory-lattice/`（profile 之外），覆盖不到。
+1. **真实的 embedding 仍需手动准备，端到端实测尚未完成**。标准配置下是三条召回通道：① BM25 字面；② **本地共现向量**（`vectorRecall`，默认开）——靠「常在同一语境出现」把字面不沾边、但语境相近的条目拉到一起；③ **LLM 查询扩写**（`semanticRecall`，默认关、需配 Provider）——把这句话改写成几条近义/上位短语，各查一遍再合并；另有实验性的可选本地模型 embedding（`embeddingEnabled`，默认关，见上文）。它们都建立在**本库语料或本地模型**上：换个完全没交集的说法仍可能漏；本地模型路线不把记忆内容发到网络，但依赖第三方可选包与模型文件，真实模型的效果、延迟与内存实测/验证仍待完成；云端 embedding 仍未做，因为它与「零出站」承诺直接冲突。
+2. **多设备同步仍是半自动的，不是自动双向同步**。已经能走通：把库目录（环境变量 `MEMORY_LATTICE_DIR`）放到同步盘目录、并在同步工具里排除 `*.db` / `*-wal` / `*-shm`，开启自动定时备份后 `backups/` 里的备份文件会自动同步出去；另一台机器在「导入 / 迁移」里从备份目录发现自家备份、只读预览并显式确认导入（增量、加密、互斥锁、冲突清单与可选无冲突自动导入都支持）。没做的是**自动双向**：自动推送、双向对账与自动合并都没做，也不打算自己造同步协议 —— 生态里已有 `dsh-backup-sync`（带基线的三方合并）与 `dsh-webdav-sync`（WebDAV 多机一致），但它们同步的是 DSH profile 目录，而本插件的库在 `$DSH_HOME/memory-lattice/`（profile 之外），覆盖不到。
    ⚠️ **别直接用同步盘搬 `memory-lattice.db`**：同目录还有 `-wal` / `-shm`，它们会被独立同步、顺序不可控，搬过去会损坏数据库。**同步导出文件（`backups/`），库文件留各机本地。**
 
 ## 获取帮助
