@@ -226,7 +226,7 @@ A concise English quick start; the detailed documentation above is in Chinese.
 
 **④ 确认记忆在按节奏走**
 
-**概览**页能看到各层条数、强度分布与遗忘曲线；记忆卡片的「复习次数 / 命中次数 / 下次复习时间」会随使用变动。
+**概览**页能看到各层条数、强度分布与遗忘曲线；调度健康卡只读展示夜巡 / 自动备份 / 人格的上次与下次预计时间，以及「已到期（可能因宿主关闭延迟）」状态；记忆卡片的「复习次数 / 命中次数 / 下次复习时间」会随使用变动。
 
 **⑤ 想带走**
 
@@ -329,8 +329,8 @@ DSH 启动时会补跑关闭期间错过的夜巡、自动备份与人格合成�
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 539 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（234 条）
+npm test               # 547 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（242 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 

@@ -39,6 +39,7 @@ import { warmIndex } from './lib/vectors.js'
 import { runAutoBackup, readLastAutoBackupAt, BACKUP_PASS_ENV } from './lib/backup.js'
 import { parseDbTime } from './lib/time.js'
 import { isPatrolDue, isBackupDue, isPersonaDue } from './lib/scheduler.js'
+import { buildScheduleHealth } from './lib/scheduler.js'
 import { createEmbeddingRuntime } from './lib/embedding-runtime.js'
 import { getEmbeddingIndexStats } from './lib/embed-index.js'
 
@@ -1088,6 +1089,26 @@ export function apply(ctx, config) {
           }
           const r = await embeddingRuntime.ensureIndex({ limit: 0, batchSize: 16 })
           return { ...r, status: st.status }
+        },
+        schedulerStatus: async () => {
+          const now = Date.now()
+          const cfg = cfgNow()
+          let lastPatrol = null
+          try { lastPatrol = latestPatrol(vaultDir()) } catch { lastPatrol = null }
+          let lastBackupAtMs = 0
+          try { lastBackupAtMs = Math.max(0, parseDbTime(readLastAutoBackupAt(vaultDir()))) } catch { lastBackupAtMs = 0 }
+          let lastPersonaAtMs = 0
+          try {
+            const row = getDb(vaultDir()).prepare('SELECT created_at FROM persona_snapshots ORDER BY id DESC LIMIT 1').get()
+            lastPersonaAtMs = row?.created_at ? Math.max(0, parseDbTime(row.created_at)) : 0
+          } catch { lastPersonaAtMs = 0 }
+          return buildScheduleHealth({
+            now,
+            cfg,
+            lastPatrol: lastPatrol ? { day: lastPatrol.day, created_at: lastPatrol.created_at || lastPatrol.createdAt || '' } : null,
+            lastAutoBackupAtMs: lastBackupAtMs,
+            lastPersonaAtMs,
+          })
         },
         sessionToken: API_SESSION_TOKEN,
         version: versionRef,

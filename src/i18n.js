@@ -206,6 +206,23 @@ export const MESSAGES = {
     'patrol.unclassified': '未归类（{n}）· 补个标签就能进云图',
     'patrol.tagPlaceholder': '输入标签后回车',
     'patrol.tagAria': '给 #{id} 添加标签',
+    'schedule.title': '调度健康',
+    'schedule.refresh': '刷新',
+    'schedule.loading': '正在读取调度状态…',
+    'schedule.unavailable': '调度状态暂不可用：{error}',
+    'schedule.patrol': '夜巡',
+    'schedule.backup': '自动备份',
+    'schedule.persona': '人格',
+    'schedule.enabled': '已启用',
+    'schedule.disabled': '已停用',
+    'schedule.overdue': '已到期（可能因宿主关闭延迟）',
+    'schedule.lastAt': '上次：{time}',
+    'schedule.nextAt': '下次预计：{time}',
+    'schedule.lastDay': '上次日期：{day}',
+    'schedule.never': '暂无记录',
+    'schedule.intervalHours': '每 {hours} 小时',
+    'schedule.patrolHour': '每天 {hour} 点后',
+    'schedule.checkedAt': '检查于 {time}',
     'working.title': '待办 / 承诺（工作记忆）',
     'working.pendingCount': '{n} 条未完成',
     'working.suggested': '建议',
@@ -796,6 +813,23 @@ export const MESSAGES = {
     'patrol.unclassified': 'Unclassified ({n}) · add a tag to include it in the nebula',
     'patrol.tagPlaceholder': 'Type a tag and press Enter',
     'patrol.tagAria': 'Add a tag to #{id}',
+    'schedule.title': 'Schedule health',
+    'schedule.refresh': 'Refresh',
+    'schedule.loading': 'Loading schedule status…',
+    'schedule.unavailable': 'Schedule status unavailable: {error}',
+    'schedule.patrol': 'Night patrol',
+    'schedule.backup': 'Auto backup',
+    'schedule.persona': 'Persona',
+    'schedule.enabled': 'Enabled',
+    'schedule.disabled': 'Disabled',
+    'schedule.overdue': 'Overdue (may be delayed while host was closed)',
+    'schedule.lastAt': 'Last: {time}',
+    'schedule.nextAt': 'Next expected: {time}',
+    'schedule.lastDay': 'Last date: {day}',
+    'schedule.never': 'No record yet',
+    'schedule.intervalHours': 'Every {hours} hours',
+    'schedule.patrolHour': 'Daily after {hour}:00',
+    'schedule.checkedAt': 'Checked at {time}',
     'working.title': 'To-dos / promises (working memory)',
     'working.pendingCount': '{n} open',
     'working.suggested': 'Suggested',
@@ -1247,6 +1281,25 @@ export function formatNumber(value, language) {
   const n = Number(value)
   if (!Number.isFinite(n)) return String(value ?? '')
   try { return new Intl.NumberFormat(intlLocale(language)).format(n) } catch { return String(n) }
+}
+
+/** 安全格式化调度时间：接受 ISO 或 SQLite UTC 空格格式，按当前语言显示本地时间；空/非法返回空串。 */
+export function formatScheduleTime(value, language) {
+  if (value === null || value === undefined) return ''
+  try {
+    const s = String(value).trim()
+    if (!s) return ''
+    const dbUtc = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(s)
+    const d = new Date(dbUtc ? s.replace(' ', 'T') + 'Z' : s)
+    const t = d.getTime()
+    if (!Number.isFinite(t)) return ''
+    try {
+      return new Intl.DateTimeFormat(intlLocale(language), { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
+    } catch {
+      const p = (x) => String(x).padStart(2, '0')
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+    }
+  } catch { return '' }
 }
 
 /** 读取 DSH locale 服务（getSnapshot/getLocale）的当前语言。 */

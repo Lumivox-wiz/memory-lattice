@@ -135,6 +135,23 @@ const CSS = `
 .ml-overview-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 12px; align-items: stretch; }
 .ml-overview-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ml-overview-left .ml-curve-panel, .ml-overview-right .ml-working-panel { flex: 1; }
+.ml-schedule-panel { min-width: 0; }
+.ml-schedule-rows { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ml-schedule-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; min-width: 0;
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); background: var(--ml-surface-subtle); }
+.ml-schedule-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.ml-schedule-name { font-size: 12.5px; font-weight: 600; color: var(--ml-text); min-width: 0; overflow-wrap: anywhere; }
+.ml-schedule-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; line-height: 1.5; color: var(--ml-text-2);
+  min-width: 0; overflow-wrap: anywhere; }
+.ml-schedule-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.ml-schedule-tag { font-size: 11px; line-height: 1.35; padding: 2px 8px; border-radius: var(--ml-radius-pill);
+  background: var(--ml-surface); color: var(--ml-text-2); border: 1px solid var(--ml-border); max-width: 100%; overflow-wrap: anywhere; }
+.ml-schedule-tag.ml-schedule-on { background: var(--ml-ok-soft); color: var(--ml-ok); }
+.ml-schedule-overdue { font-size: 11px; line-height: 1.35; padding: 2px 8px; border-radius: var(--ml-radius-pill);
+  background: var(--ml-warn-soft); color: var(--ml-warn); border: 1px solid var(--ml-border); max-width: 100%; overflow-wrap: anywhere; }
+.ml-schedule-checked { font-size: 11.5px; line-height: 1.5; color: var(--ml-text-2); min-width: 0; overflow-wrap: anywhere; }
+.ml-schedule-error { font-size: 12px; line-height: 1.5; color: var(--ml-warn); background: var(--ml-warn-soft);
+  border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md); padding: 8px 10px; min-width: 0; overflow-wrap: anywhere; }
 .ml-panel-sub { font-weight: 400; font-size: 11.5px; color: var(--ml-text-2); }
 .ml-panel-head > .ml-panel-sub { margin-left: auto; }
 .ml-overview-subsection { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ml-border); }
@@ -691,6 +708,23 @@ const fmtStamp = (v, lang = DEFAULT_LANGUAGE) => {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
   }
 }
+const formatScheduleTime = (v, lang = DEFAULT_LANGUAGE) => {
+  if (v === null || v === undefined) return ''
+  const s = String(v).trim()
+  if (!s) return ''
+  let d
+  const sqliteUtc = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/.exec(s)
+  if (sqliteUtc) d = new Date(sqliteUtc[1] + 'T' + sqliteUtc[2] + 'Z')
+  else if (/^\d{4}-\d{2}-\d{2}T/.test(s) || /^\d{4}-\d{2}-\d{2}$/.test(s)) d = new Date(s)
+  else return ''
+  if (!(d instanceof Date) || isNaN(d.getTime())) return ''
+  try {
+    return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
+  } catch {
+    const p = (x) => String(x).padStart(2, '0')
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+  }
+}
 const PERSONA_TRIGGER_LABEL = { manual: 'trigger.manual', scheduled: 'trigger.scheduled', auto: 'trigger.auto', import: 'trigger.import', 'live-aggregate': 'trigger.live-aggregate' }
 const strengthChipClass = (v) => { const n = Number(v) || 0; return n >= 2 ? 'ml-str-high' : n >= 0.6 ? 'ml-str-mid' : 'ml-str-low' }
 const fmtDec = (n, lang = DEFAULT_LANGUAGE, digits = 2) => {
@@ -995,6 +1029,9 @@ export function App({ t, locale }) {
   const [queue, setQueue] = useState(null)
   const [queueOpen, setQueueOpen] = useState(false)
   const [working, setWorking] = useState([])
+  const [schedule, setSchedule] = useState(null)
+  const [scheduleLoading, setScheduleLoading] = useState(false)
+  const [scheduleErr, setScheduleErr] = useState('')
   const [selectedNode, setSelectedNode] = useState(null)
   const [cfg, setCfg] = useState(null)
   const [cfgDirty, setCfgDirty] = useState(false)
@@ -1034,6 +1071,14 @@ export function App({ t, locale }) {
   }), [])
   const loadPatrol = useCallback(() => api('/patrol').then((d) => loadFail(d) && setPatrol(d)), [loadFail])
   const loadWorking = useCallback(() => api('/working').then((d) => loadFail(d) && setWorking(d.items || [])), [loadFail])
+  const loadSchedule = useCallback(() => {
+    setScheduleLoading(true)
+    api('/schedule/status').then((d) => {
+      if (d && d.ok) { setSchedule(d); setScheduleErr('') }
+      else setScheduleErr(String(d?.error || translate(activeUiLanguage, 'error.unknown')))
+    }).catch((e) => setScheduleErr(String(e?.message || e || translate(activeUiLanguage, 'error.unknown'))))
+      .finally(() => setScheduleLoading(false))
+  }, [])
   const loadQueue = useCallback(() => api('/patrol/queue').then((d) => loadFail(d) && setQueue(d)), [loadFail])
   const patrolAct = async (action, payload) => {
     if (action === 'delete' && !window.confirm(tr('card.confirmDelete'))) return
@@ -1133,7 +1178,7 @@ export function App({ t, locale }) {
     }).catch(() => {})
     return () => { alive = false }
   }, [])
-  useEffect(() => { if (tab === 'overview') { loadOverview(); loadPatrol(); loadWorking() } }, [tab, loadOverview, loadPatrol, loadWorking])
+  useEffect(() => { if (tab === 'overview') { loadOverview(); loadPatrol(); loadWorking(); loadSchedule() } }, [tab, loadOverview, loadPatrol, loadWorking, loadSchedule])
   useEffect(() => { if (tab === 'list') loadList() }, [tab, loadList])
   useEffect(() => { if (tab === 'review') loadReview() }, [tab, loadReview])
   // 记忆列表搜索防抖（与审核页一致）：输入停顿 250ms 才请求
@@ -1311,6 +1356,54 @@ export function App({ t, locale }) {
               <div className="ml-panel ml-health-panel">
                 <div className="ml-panel-head"><span>{tr('health.title')}</span><button onClick={runSweep}>{tr('health.sweepNow')}</button></div>
                 <StrengthDistribution buckets={ov.strengthBuckets} total={ov.totals.ltmActive} />
+              </div>
+              <div className="ml-panel ml-schedule-panel">
+                <div className="ml-panel-head">
+                  <span>{tr('schedule.title')}</span>
+                  <button type="button" onClick={loadSchedule} disabled={scheduleLoading}>{tr('schedule.refresh')}</button>
+                </div>
+                {scheduleLoading && !schedule && <div className="ml-schedule-meta">{tr('schedule.loading')}</div>}
+                {!!scheduleErr && (
+                  <div className="ml-schedule-error" role="alert">{tr('schedule.unavailable', { error: errText(scheduleErr) })}</div>
+                )}
+                {schedule && (() => {
+                  const rows = [
+                    { key: 'patrol', name: tr('schedule.patrol'), s: schedule.patrol || {}, isPatrol: true },
+                    { key: 'backup', name: tr('schedule.backup'), s: schedule.backup || {} },
+                    { key: 'persona', name: tr('schedule.persona'), s: schedule.persona || {} },
+                  ]
+                  const checked = formatScheduleTime(schedule.checkedAt, effectiveLanguage)
+                  return (
+                    <div className="ml-schedule-rows">
+                      {rows.map(({ key, name, s, isPatrol }) => {
+                        const lastTime = formatScheduleTime(s.lastAt, effectiveLanguage)
+                        const nextTime = formatScheduleTime(s.nextRunAt, effectiveLanguage)
+                        const lastLabel = lastTime
+                          ? tr('schedule.lastAt', { time: lastTime })
+                          : (isPatrol && s.lastDay ? tr('schedule.lastDay', { day: s.lastDay }) : tr('schedule.never'))
+                        const hourOk = s.hour !== null && s.hour !== undefined && s.hour !== '' && Number.isFinite(Number(s.hour))
+                        const hoursOk = s.intervalHours !== null && s.intervalHours !== undefined && s.intervalHours !== '' && Number.isFinite(Number(s.intervalHours))
+                        return (
+                          <div key={key} className="ml-schedule-row">
+                            <div className="ml-schedule-row-head">
+                              <span className="ml-schedule-name">{name}</span>
+                              <span className={'ml-schedule-tag' + (s.enabled ? ' ml-schedule-on' : '')}>{s.enabled ? tr('schedule.enabled') : tr('schedule.disabled')}</span>
+                              {!!s.overdue && <span className="ml-schedule-overdue">{tr('schedule.overdue')}</span>}
+                            </div>
+                            <div className="ml-schedule-meta">
+                              <span>{lastLabel}</span>
+                              {isPatrol && hourOk && <span>{tr('schedule.patrolHour', { hour: s.hour })}</span>}
+                              {isPatrol && lastTime && s.lastDay && <span>{tr('schedule.lastDay', { day: s.lastDay })}</span>}
+                              {!isPatrol && hoursOk && <span>{tr('schedule.intervalHours', { hours: s.intervalHours })}</span>}
+                              {s.enabled && nextTime && <span>{tr('schedule.nextAt', { time: nextTime })}</span>}
+                            </div>
+                          </div>
+                        )
+                      })}
+                      {!!checked && <div className="ml-schedule-checked">{tr('schedule.checkedAt', { time: checked })}</div>}
+                    </div>
+                  )
+                })()}
               </div>
               <div className="ml-panel ml-curve-panel">
                 <div className="ml-panel-head"><span>{tr('curvePanel.title')}</span><span className="ml-panel-sub">{tr('curvePanel.sub')}</span></div>

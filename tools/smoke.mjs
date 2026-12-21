@@ -22,7 +22,7 @@ import * as embeddings from '../lib/embeddings.js'
 import * as embeddingsLocal from '../lib/embeddings-local.js'
 import * as embedIndex from '../lib/embed-index.js'
 import { createEmbeddingRuntime } from '../lib/embedding-runtime.js'
-import { isPatrolDue, isBackupDue, isPersonaDue } from '../lib/scheduler.js'
+import { isPatrolDue, isBackupDue, isPersonaDue, nextRunAtForInterval, buildScheduleHealth } from '../lib/scheduler.js'
 import { starBrightness, starHalo } from '../src/starlight.js'
 import { groupByKind } from '../src/group.js'
 import { createPager } from '../src/pager.js'
@@ -1947,7 +1947,7 @@ console.log('\n[20] remaining defect fixes')
     && /if \(!d\?\.ok\) setPaneError\(String\(d\?\.error \|\| translate\(activeUiLanguage, 'error\.unknown'\)\)\)/.test(clientSrc)
     && (clientSrc.match(/loadFail\(d\)/g) || []).length >= 8 && /!!paneError &&/.test(clientSrc))
   check('前端概览刷新与清空后刷新',
-    /if \(tab === 'overview'\) \{ loadOverview\(\); loadPatrol\(\); loadWorking\(\) \}/.test(clientSrc)
+    /if \(tab === 'overview'\) \{ loadOverview\(\); loadPatrol\(\); loadWorking\(\); loadSchedule\(\) \}/.test(clientSrc)
     && /if \(r\.ok\) onImported\?\.\(\)/.test(clientSrc) && /onImported=\{\(\) => \{ loadOverview\(\); loadList\(\); loadReview\(\); loadRecycle\(\); loadCfg\(\) \}\}/.test(clientSrc))
   check('星云图主 effect 不再依赖选中/开关',
     /\}, \[data\]\)\s*\n\s*if \(!data\?\.nodes\?\.length\)/.test(graphSrc) && !/\}, \[data, selectedId/.test(graphSrc)
@@ -4613,6 +4613,246 @@ console.log('\n[35] T5.1 backup warning, restore drill & fail-safe')
       try { closeDb(r); rmSync(r, { recursive: true, force: true }) } catch {}
     }
   }
+}
+
+// ============ 36. T4.2a 调度健康状态纯函数与只读 API ============
+console.log('\n[36] T4.2a schedule health pure functions & read-only API')
+{
+  const localAt = (y, mo, d, h, mi = 0) => new Date(y, mo - 1, d, h, mi, 0, 0).getTime()
+  const isoAt = (...args) => new Date(localAt(...args)).toISOString()
+  const day18 = localAt(2026, 6, 15, 18, 0)
+  const dayBefore = localAt(2026, 6, 15, 17, 30)
+  const h = buildScheduleHealth({ now: dayBefore, cfg: {}, lastPatrol: null })
+  const ran = buildScheduleHealth({ now: day18, cfg: {}, lastPatrol: { day: '2026-06-15', created_at: '2026-06-15T10:00:00.000Z' } })
+  const over = buildScheduleHealth({ now: day18, cfg: {}, lastPatrol: { day: '2026-06-14', created_at: '2026-06-14T10:00:00.000Z' } })
+  const off = buildScheduleHealth({ now: day18, cfg: { enabled: false } })
+  const badHour = buildScheduleHealth({ now: dayBefore, cfg: { patrolHour: 'bad' } })
+  const safeNoThrow = (() => {
+    try {
+      buildScheduleHealth(null)
+      buildScheduleHealth({ now: 'not-a-date', cfg: null, lastPatrol: 'x' })
+      return true
+    } catch { return false }
+  })()
+  check('T4.2a 调度健康：夜巡状态字段与 nextRunAt 自洽（未到点/已跑当天/overdue/disabled）',
+    safeNoThrow
+    && h.checkedAt === new Date(dayBefore).toISOString()
+    && h.patrol.enabled === true && h.patrol.hour === 18 && h.patrol.lastDay === '' && h.patrol.lastAt === ''
+    && h.patrol.overdue === false && h.patrol.nextRunAt === isoAt(2026, 6, 15, 18)
+    && ran.patrol.overdue === false && ran.patrol.lastDay === '2026-06-15' && ran.patrol.lastAt === '2026-06-15T10:00:00.000Z'
+    && ran.patrol.nextRunAt === isoAt(2026, 6, 16, 18)
+    && over.patrol.overdue === true && over.patrol.nextRunAt === new Date(day18).toISOString()
+    && off.patrol.enabled === false && off.patrol.overdue === false && off.patrol.nextRunAt === null
+    && badHour.patrol.hour === 18,
+    JSON.stringify({ h: h.patrol, ran: ran.patrol, over: over.patrol, off: off.patrol, bad: badHour.patrol, safeNoThrow }))
+
+  const baseMs = 1_800_000_000_000
+  const hMs = 3_600_000
+  const nr0 = nextRunAtForInterval({ now: baseMs, lastMs: 0, intervalHours: 0 })
+  const nrBad = nextRunAtForInterval({ now: baseMs, lastMs: 'oops', intervalHours: 'bad' })
+  const nrNot = nextRunAtForInterval({ now: baseMs, lastMs: baseMs - 12 * hMs, intervalHours: 24 })
+  const nrOver = nextRunAtForInterval({ now: baseMs, lastMs: baseMs - 24 * hMs, intervalHours: 24 })
+  const intervalSafe = (() => {
+    try { nextRunAtForInterval(null); nextRunAtForInterval({ now: null, lastMs: null, intervalHours: null }); return true } catch { return false }
+  })()
+  const bOff = buildScheduleHealth({ now: baseMs, cfg: {} }).backup
+  const bZero = buildScheduleHealth({ now: baseMs, cfg: { backupAuto: true }, lastAutoBackupAtMs: 0 }).backup
+  const bNot = buildScheduleHealth({ now: baseMs, cfg: { backupAuto: true }, lastAutoBackupAtMs: baseMs - 24 * hMs + 1 }).backup
+  const bOver = buildScheduleHealth({ now: baseMs, cfg: { backupAuto: true, backupIntervalHours: 'bad' }, lastAutoBackupAtMs: baseMs - 24 * hMs }).backup
+  const bHistOff = buildScheduleHealth({ now: baseMs, cfg: { backupAuto: false }, lastAutoBackupAtMs: baseMs - 2 * hMs }).backup
+  const pDefault = buildScheduleHealth({ now: baseMs, cfg: {} }).persona
+  const pZero = buildScheduleHealth({ now: baseMs, cfg: { personaEnabled: true }, lastPersonaAtMs: 0 }).persona
+  const pNot = buildScheduleHealth({ now: baseMs, cfg: { personaIntervalHours: 6 }, lastPersonaAtMs: baseMs - 6 * hMs + 1 }).persona
+  const pOver = buildScheduleHealth({ now: baseMs, cfg: { personaIntervalHours: 6 }, lastPersonaAtMs: baseMs - 6 * hMs }).persona
+  const pOff = buildScheduleHealth({ now: baseMs, cfg: { personaEnabled: false }, lastPersonaAtMs: baseMs - hMs }).persona
+  check('T4.2a 调度健康：备份与人格间隔状态（last=0/未到/到期/disabled/非法间隔回退24）',
+    intervalSafe
+    && nr0.intervalHours === 24 && nr0.lastAt === '' && nr0.nextRunAt === null && nr0.overdue === true
+    && nrBad.intervalHours === 24 && nrBad.lastAt === '' && nrBad.nextRunAt === null && nrBad.overdue === true
+    && nrNot.lastAt === new Date(baseMs - 12 * hMs).toISOString() && nrNot.nextRunAt === new Date(baseMs + 12 * hMs).toISOString() && nrNot.overdue === false && nrNot.intervalHours === 24
+    && nrOver.overdue === true && nrOver.nextRunAt === new Date(baseMs).toISOString()
+    && bOff.enabled === false && bOff.overdue === false && bOff.nextRunAt === null && bOff.intervalHours === 24 && bOff.lastAt === ''
+    && bZero.enabled === true && bZero.overdue === true && bZero.nextRunAt === null && bZero.lastAt === ''
+    && bNot.overdue === false && bNot.nextRunAt === new Date(baseMs + 1).toISOString()
+    && bOver.overdue === true && bOver.intervalHours === 24 && bOver.nextRunAt === new Date(baseMs).toISOString()
+    && bHistOff.enabled === false && bHistOff.overdue === false && bHistOff.nextRunAt === null && bHistOff.lastAt === new Date(baseMs - 2 * hMs).toISOString()
+    && pDefault.enabled === true && pDefault.overdue === true && pDefault.nextRunAt === null && pDefault.lastAt === ''
+    && pZero.enabled === true && pZero.overdue === true && pZero.nextRunAt === null && pZero.lastAt === ''
+    && pNot.enabled === true && pNot.intervalHours === 6 && pNot.overdue === false && pNot.nextRunAt === new Date(baseMs + 1).toISOString()
+    && pOver.overdue === true && pOver.intervalHours === 6 && pOver.nextRunAt === new Date(baseMs).toISOString()
+    && pOff.enabled === false && pOff.overdue === false && pOff.nextRunAt === null && pOff.lastAt === new Date(baseMs - hMs).toISOString(),
+    JSON.stringify({ nr0, nrBad, nrNot, nrOver, bOff, bZero, bNot, bOver, bHistOff, pDefault, pZero, pNot, pOver, pOff, intervalSafe }))
+
+  const fakeStatus = {
+    checkedAt: '2026-06-15T10:00:00.000Z',
+    patrol: { enabled: true, hour: 18, lastDay: '', lastAt: '', nextRunAt: '2026-06-15T10:00:00.000Z', overdue: false },
+    backup: { enabled: false, intervalHours: 24, lastAt: '', nextRunAt: null, overdue: false },
+    persona: { enabled: true, intervalHours: 24, lastAt: '', nextRunAt: null, overdue: true },
+  }
+  const scheduleHandler = createApi({
+    vaultDir: () => tmpdir(),
+    sessionToken: 'test-token',
+    getSettings: () => ({}),
+    schedulerStatus: async () => fakeStatus,
+  })
+  const okRes = await callApi(scheduleHandler, '/schedule/status', { body: { path: '/secret/model/path', modelPath: '/secret/model/path' } })
+  const bareHandler = createApi({ vaultDir: () => tmpdir(), sessionToken: 'test-token', getSettings: () => ({}) })
+  const noRes = await callApi(bareHandler, '/schedule/status')
+  const boomHandler = createApi({
+    vaultDir: () => tmpdir(),
+    sessionToken: 'test-token',
+    getSettings: () => ({}),
+    schedulerStatus: async () => { throw new Error('boom /secret/model/path') },
+  })
+  let throwRes = null
+  let throwCrash = false
+  try { throwRes = await callApi(boomHandler, '/schedule/status') } catch { throwCrash = true }
+  const noTok = await callApi(scheduleHandler, '/schedule/status', {
+    headers: { host: '127.0.0.1:3123', origin: 'http://127.0.0.1:3123', 'sec-fetch-site': 'same-origin' },
+  })
+  const cross = await callApi(scheduleHandler, '/schedule/status', {
+    headers: { host: '127.0.0.1:3123', origin: 'http://evil.example', 'sec-fetch-site': 'cross-site', 'x-ml-token': 'test-token' },
+  })
+  check('T4.2a API /schedule/status：依赖齐全/无依赖501/抛错安全不泄露',
+    okRes.code === 200 && okRes.body?.ok === true && okRes.body?.checkedAt === fakeStatus.checkedAt
+    && eq(okRes.body?.patrol, fakeStatus.patrol) && eq(okRes.body?.backup, fakeStatus.backup) && eq(okRes.body?.persona, fakeStatus.persona)
+    && !JSON.stringify(okRes.body).includes('/secret/model/path')
+    && noRes.code === 501 && noRes.body?.ok === false && noRes.body?.error === 'schedule status unavailable'
+    && !throwCrash && throwRes?.code === 500 && throwRes?.body?.ok === false
+    && !JSON.stringify(throwRes?.body).includes('secret') && !JSON.stringify(throwRes?.body).includes('boom')
+    && noTok.code === 401 && cross.code === 403,
+    JSON.stringify({
+      ok: { code: okRes.code, body: okRes.body }, no: { code: noRes.code, body: noRes.body },
+      thrown: { crash: throwCrash, code: throwRes?.code, body: throwRes?.body },
+      noTok: noTok.code, cross: cross.code,
+    }))
+
+  const idxRawSched = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const sStart = idxRawSched.indexOf('schedulerStatus: async () => {')
+  const sEnd = sStart >= 0 ? idxRawSched.indexOf('sessionToken: API_SESSION_TOKEN', sStart) : -1
+  const sBlock = sStart >= 0 && sEnd > sStart ? idxRawSched.slice(sStart, sEnd) : ''
+  const forbiddenInStatus = ['runPatrol(', 'runAutoBackup(', 'synthesizePersona(', 'setConfig(', 'writeFile']
+  check('T4.2a index.js 静态接线：schedulerStatus 只读（parseDbTime/latestPatrol/persona_snapshots）',
+    idxRawSched.includes("import { buildScheduleHealth } from './lib/scheduler.js'")
+    && sBlock.includes('buildScheduleHealth({')
+    && sBlock.includes('latestPatrol(vaultDir())')
+    && sBlock.includes('parseDbTime(readLastAutoBackupAt(vaultDir()))')
+    && sBlock.includes('SELECT created_at FROM persona_snapshots ORDER BY id DESC LIMIT 1')
+    && sBlock.includes('parseDbTime(row.created_at)')
+    && forbiddenInStatus.every((s) => !sBlock.includes(s))
+    && !sBlock.includes('modelPath') && !/passphrase/i.test(sBlock),
+    JSON.stringify({ start: sStart, end: sEnd, len: sBlock.length, hits: forbiddenInStatus.filter((s) => sBlock.includes(s)) }))
+}
+
+// ============ 37. T4.2b 前端调度健康卡守卫 ============
+console.log('\n[37] T4.2b schedule health card UI & i18n guards')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const i18nSrc = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8')
+
+  const loadScheduleStart = clientSrc.indexOf('const loadSchedule = useCallback(() => {')
+  const loadScheduleEnd = loadScheduleStart >= 0 ? clientSrc.indexOf('\n  }, [])', loadScheduleStart) : -1
+  const loadScheduleBlock = loadScheduleStart >= 0 && loadScheduleEnd > loadScheduleStart ? clientSrc.slice(loadScheduleStart, loadScheduleEnd) : ''
+  const overviewEffectOk = /if \(tab === 'overview'\) \{ loadOverview\(\); loadPatrol\(\); loadWorking\(\); loadSchedule\(\) \}/.test(clientSrc)
+    && clientSrc.includes('[tab, loadOverview, loadPatrol, loadWorking, loadSchedule]')
+  check('T4.2b 概览接入调度状态：/schedule/status 独立加载/错误态，切换概览刷新且错误不污染主导航',
+    clientSrc.includes("api('/schedule/status')")
+    && clientSrc.includes('const [schedule, setSchedule] = useState(null)')
+    && clientSrc.includes('const [scheduleLoading, setScheduleLoading] = useState(false)')
+    && clientSrc.includes("const [scheduleErr, setScheduleErr] = useState('')")
+    && overviewEffectOk
+    && clientSrc.includes('<button type="button" onClick={loadSchedule} disabled={scheduleLoading}>')
+    && loadScheduleBlock.length > 0
+    && loadScheduleBlock.includes('setScheduleLoading(true)')
+    && loadScheduleBlock.includes("api('/schedule/status')")
+    && loadScheduleBlock.includes("if (d && d.ok) { setSchedule(d); setScheduleErr('') }")
+    && loadScheduleBlock.includes('setScheduleLoading(false)')
+    && /\.catch\(\(e\) => setScheduleErr\(/.test(loadScheduleBlock)
+    && !loadScheduleBlock.includes('setOv(')
+    && !loadScheduleBlock.includes('setPaneError')
+    && !loadScheduleBlock.includes('setConnError'),
+    JSON.stringify({ overviewEffectOk, blockLen: loadScheduleBlock.length }))
+
+  const scheduleUiStart = clientSrc.indexOf('className="ml-panel ml-schedule-panel"')
+  const scheduleUiEnd = scheduleUiStart >= 0 ? clientSrc.indexOf('className="ml-panel ml-curve-panel"', scheduleUiStart) : -1
+  const scheduleUi = scheduleUiStart >= 0 && scheduleUiEnd > scheduleUiStart ? clientSrc.slice(scheduleUiStart, scheduleUiEnd) : ''
+  const cfgSecCount = (clientSrc.match(/className="ml-cfg-sec"/g) || []).length
+  check('T4.2b 调度健康卡：三行状态/启停标签/到期警告/上次下次/never 兜底/checkedAt 均走 tr() 且配置分区仍为 5 个',
+    clientSrc.includes('className="ml-panel ml-schedule-panel"')
+    && scheduleUi.length > 0
+    && scheduleUi.includes("key: 'patrol'") && scheduleUi.includes("key: 'backup'") && scheduleUi.includes("key: 'persona'")
+    && scheduleUi.includes("tr('schedule.patrol')") && scheduleUi.includes("tr('schedule.backup')") && scheduleUi.includes("tr('schedule.persona')")
+    && scheduleUi.includes("s.enabled ? tr('schedule.enabled') : tr('schedule.disabled')")
+    && scheduleUi.includes("!!s.overdue && <span className=\"ml-schedule-overdue\">")
+    && scheduleUi.includes("tr('schedule.lastAt', { time: lastTime })")
+    && scheduleUi.includes("tr('schedule.nextAt', { time: nextTime })")
+    && scheduleUi.includes("tr('schedule.never')")
+    && scheduleUi.includes("tr('schedule.checkedAt', { time: checked })")
+    && scheduleUi.includes('formatScheduleTime(schedule.checkedAt, effectiveLanguage)')
+    && scheduleUi.includes('formatScheduleTime(s.lastAt, effectiveLanguage)')
+    && scheduleUi.includes('formatScheduleTime(s.nextRunAt, effectiveLanguage)')
+    && !/[\u4e00-\u9fff]/.test(scheduleUi)
+    && cfgSecCount === 5,
+    JSON.stringify({ scheduleUiLen: scheduleUi.length, cfgSecCount }))
+
+  const zhDict = i18n.MESSAGES['zh-CN']
+  const enDict = i18n.MESSAGES.en
+  const placeholderSet = (s) => [...String(s ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+  const scheduleKeyPrefix = (dict) => Object.keys(dict).filter((k) => k.startsWith('schedule.')).sort()
+  const zhSchedKeys = scheduleKeyPrefix(zhDict)
+  const enSchedKeys = scheduleKeyPrefix(enDict)
+  const reqSchedKeys = [
+    'schedule.title', 'schedule.refresh', 'schedule.loading', 'schedule.unavailable',
+    'schedule.patrol', 'schedule.backup', 'schedule.persona', 'schedule.enabled', 'schedule.disabled',
+    'schedule.overdue', 'schedule.lastAt', 'schedule.nextAt', 'schedule.lastDay', 'schedule.never',
+    'schedule.intervalHours', 'schedule.patrolHour', 'schedule.checkedAt',
+  ]
+  const schedPlaceholdersSame = zhSchedKeys.every((k) => placeholderSet(zhDict[k]) === placeholderSet(enDict[k]))
+  const schedEnOk = enSchedKeys.every((k) => typeof enDict[k] === 'string' && enDict[k].trim().length > 0 && !/[\u4e00-\u9fff]/.test(enDict[k]))
+  const schedInSource = reqSchedKeys.every((k) => (i18nSrc.match(new RegExp("'" + k.replace(/\./g, '\\.') + "':", 'g')) || []).length === 2)
+  check('T4.2b i18n 完整性：schedule.* 中英键集一致且占位符一致，英文非空非中文',
+    zhSchedKeys.length >= 17 && eq(zhSchedKeys, enSchedKeys)
+    && reqSchedKeys.every((k) => zhSchedKeys.includes(k) && enSchedKeys.includes(k))
+    && schedInSource
+    && schedPlaceholdersSame
+    && schedEnOk
+    && zhSchedKeys.every((k) => typeof zhDict[k] === 'string' && zhDict[k].trim().length > 0),
+    JSON.stringify({ zh: zhSchedKeys.length, en: enSchedKeys.length, schedPlaceholdersSame, schedEnOk, schedInSource }))
+
+  const fstStart = clientSrc.indexOf('const formatScheduleTime =')
+  const fstEnd = fstStart >= 0 ? clientSrc.indexOf('const PERSONA_TRIGGER_LABEL', fstStart) : -1
+  const fstSrc = fstStart >= 0 && fstEnd > fstStart ? clientSrc.slice(fstStart, fstEnd) : ''
+  const timeSafe = fstSrc.length > 0
+    && fstSrc.includes('if (v === null || v === undefined) return \'\'')
+    && fstSrc.includes('const s = String(v).trim()')
+    && fstSrc.includes('if (!s) return \'\'')
+    && fstSrc.includes('const sqliteUtc = /^(\\d{4}-\\d{2}-\\d{2}) (\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?)$/.exec(s)')
+    && fstSrc.includes("if (sqliteUtc) d = new Date(sqliteUtc[1] + 'T' + sqliteUtc[2] + 'Z')")
+    && fstSrc.includes('else if (/^\\d{4}-\\d{2}-\\d{2}T/.test(s) || /^\\d{4}-\\d{2}-\\d{2}$/.test(s)) d = new Date(s)')
+    && fstSrc.includes('else return \'\'')
+    && fstSrc.includes('if (!(d instanceof Date) || isNaN(d.getTime())) return \'\'')
+    && fstSrc.includes("Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'zh-CN'")
+    && !fstSrc.includes('Invalid Date')
+
+  const schedCssStart = clientSrc.indexOf('.ml-schedule-panel {')
+  const schedCssEnd = schedCssStart >= 0 ? clientSrc.indexOf('.ml-panel-sub {', schedCssStart) : -1
+  const schedCss = schedCssStart >= 0 && schedCssEnd > schedCssStart ? clientSrc.slice(schedCssStart, schedCssEnd) : ''
+  const schedVars = [...schedCss.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])
+  const schedTokensOk = schedCss.length > 0 && schedVars.length > 0
+    && schedVars.every((v) => v.startsWith('--ml-'))
+    && !/#[0-9a-fA-F]{3,8}\b/.test(schedCss)
+    && !/\b(?:rgba?|hsla?)\s*\(/.test(schedCss)
+  const schedWrapOk = schedCss.includes('flex-wrap: wrap') && schedCss.includes('min-width: 0') && schedCss.includes('overflow-wrap: anywhere')
+  const schedFontSizes = [...schedCss.matchAll(/font-size:\s*([\d.]+)px/g)].map((m) => Number(m[1]))
+  const schedFontOk = schedFontSizes.length > 0 && schedFontSizes.every((n) => n >= 11)
+    && !/font-size:\s*[\d.]+(?:em|rem|%)/.test(schedCss)
+  check('T4.2b 安全时间与样式：formatScheduleTime 识别 ISO/SQLite UTC、无效返回空串，样式仅用 --ml-* 令牌且可换行不缩小字号',
+    clientSrc.includes('const formatScheduleTime = (v, lang = DEFAULT_LANGUAGE) => {')
+    && fstSrc.includes('const sqliteUtc =')
+    && timeSafe
+    && clientSrc.includes('.ml-schedule-panel {')
+    && schedTokensOk && schedWrapOk && schedFontOk,
+    JSON.stringify({ fstLen: fstSrc.length, timeSafe, schedCssLen: schedCss.length, badVars: schedVars.filter((v) => !v.startsWith('--ml-')), schedWrapOk, schedFontSizes, schedFontOk }))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
