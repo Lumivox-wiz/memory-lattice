@@ -403,6 +403,7 @@ npm run build          # esbuild 打包客户端 → lib/client.js（自检语�
 npm test               # 570 项守卫（含开源交付件元数据检查）
 npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（267 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
+npm run e2e            # 前端 E2E：多宽度×亮暗×中英布局审计 + 交互断言（需要本机 Edge；输出到系统临时目录，不入库）
 ```
 
 - CI（`.github/workflows/ci.yml`）：`npm ci` → `npm audit`（生产依赖）→ 冒烟 → 负向控制 → 校验「`lib/client.js` 与源码一致」；Actions 固定到 commit SHA。
@@ -417,6 +418,18 @@ pwsh -File deploy.ps1 -SkipProfile # 已注册过，只同步文件
 - 改完 `src/` 必须重新 `npm run build`；改完 `lib/client.js` 必须**完全退出 DSH 再启动**（bundle 按 URL 缓存在内存里）。
 - 存储：`$DSH_HOME/memory-lattice/memory-lattice.db`（SQLite WAL，单文件，可 git 管理）。
 - 改观感/布局时先跑 `npm run preview` 截图，别隔着宿主猜（弹窗被内层容器卡死那次就是这么查出来的）。
+
+### 前端 E2E 布局审计（本地 / Windows）
+
+- **前置**：Node 22+（使用内置全局 WebSocket）、已 `npm ci`（复用已有 devDependency esbuild 构建夹具，不新增依赖）、本机 Microsoft Edge（自动查找 `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe` → `C:/Program Files/Microsoft/Edge/Application/msedge.exe` → Chrome 回退；找不到时用环境变量 `EDGE_PATH` 指定可执行文件）。全程不联网（夹具 fetch 全部 stub），不写仓库（夹具构建产物、报告、截图都写系统临时目录或 `--out`）。
+- **命令**：`npm run e2e` 默认覆盖 4 个宽度（320/360/720/1080）× light/dark × zh-CN/en × 8 个页签，共 128 次布局审计 + 每语言 5 组交互断言。快速冒烟示例：
+  `node tools/e2e/run.mjs --widths 320,720 --themes light --langs zh-CN,en --screenshots sample`
+- **选项**：`--widths`、`--themes`、`--langs`、`--tabs`、`--screenshots sample|all|fail|none`、`--out <dir>`（默认系统临时目录）、`--height`、`--no-interactions`、`--keep-profile`、`--help`。
+- **审计内容**：每个组合检查横向溢出（`document.scrollWidth` 与溢出元素）和原生控件文字裁切（canvas `measureText` 对比可用内容宽度）。交互断言覆盖：8 页签切换、概览统计卡跳转、审核页全选/Esc/Ctrl+A 多选（不执行批准）、云图放大弹窗打开与 Esc 关闭、配置页 5 个分区且无横向溢出。
+- **输出与退出码**：stdout 打印每语言/主题/宽度摘要、交互通过数与失败明细；报告 `report.json` 与 `screenshots/` 路径。任一失败 exit 1，全通过 exit 0。截图默认 `sample` 模式（overview/graph），失败组合会额外截图（`none` 除外）。不改变 `npm test` 语义与计数。
+- **定时运行（可选）**：Windows 上可在任务计划程序夜间手动/定时运行 `npm run e2e`，例如（按实际仓库路径修改）：
+  `schtasks /Create /TN "Memory Lattice E2E" /SC WEEKLY /D SUN /ST 03:00 /TR "cmd /c cd /d F:\Project\Plugin Customization\dsh-memory-lattice && npm run e2e"`
+  不接入 Linux CI，也不把真实宿主 CDP 塞进 CI。
 
 ## 目录结构
 

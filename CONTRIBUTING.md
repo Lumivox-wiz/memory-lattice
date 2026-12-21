@@ -34,6 +34,19 @@ pwsh -File deploy.ps1              # 拷贝进 profile + 注册 bundle
 pwsh -File deploy.ps1 -SkipProfile # 已注册过，只同步文件
 ```
 
+## 前端 E2E
+
+改动 UI 布局或交互时，可运行前端 E2E 布局审计：
+
+```bash
+npm run e2e                 # 多宽度 × 亮暗 × 中英布局审计 + 交互断言
+node tools/e2e/run.mjs --help
+```
+
+- **前置**：Node 22+、已 `npm ci`、本机 Edge（找不到时用环境变量 `EDGE_PATH` 指定）。
+- 不新增依赖（复用已有 esbuild）；夹具 fetch 全部 stub，不联网；输出（夹具产物、`report.json`、`screenshots/`）写到系统临时目录或 `--out`，不写仓库。
+- 改动 UI 布局/交互时请在 PR 中附 E2E 结果，或说明未跑的原因。
+
 ## 改完要做什么
 
 按这个顺序，缺一步就可能留下不一致：
