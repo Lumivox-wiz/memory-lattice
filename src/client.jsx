@@ -629,6 +629,45 @@ const CSS = `
 @media (prefers-reduced-motion: reduce) {
   .ml-graph-spinner { animation: none; }
 }
+.ml-onboarding { width: min(640px, 96vw); max-width: 100%; }
+.ml-onboarding .ml-modal-head { gap: 10px; flex-wrap: wrap; }
+.ml-onboarding .ml-modal-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; overflow: auto; min-width: 0; overflow-wrap: anywhere; }
+.ml-onboarding-step { font-size: 12px; font-weight: 500; color: var(--ml-text-2); }
+.ml-onboarding-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--ml-text); overflow-wrap: anywhere; }
+.ml-onboarding-desc { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--ml-text-2); overflow-wrap: anywhere; }
+.ml-onboarding-list { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.65; color: var(--ml-text-2); overflow-wrap: anywhere; }
+.ml-onboarding-list li + li { margin-top: 4px; }
+.ml-onboarding-block { min-width: 0; padding: 10px 12px; border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md);
+  background: var(--ml-surface); overflow-wrap: anywhere; }
+.ml-onboarding-block-title { margin-bottom: 4px; font-size: 12.5px; font-weight: 600; color: var(--ml-text); overflow-wrap: anywhere; }
+.ml-onboarding-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.ml-onboarding-path { flex: 1 1 180px; min-width: 0; padding: 6px 8px; border: 1px solid var(--ml-border); border-radius: var(--ml-radius-sm);
+  background: var(--ml-surface-subtle); color: var(--ml-text); font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5;
+  overflow-wrap: anywhere; word-break: break-word; }
+.ml-onboarding-copy-status { font-size: 11.5px; line-height: 1.5; color: var(--ml-ok); overflow-wrap: anywhere; }
+.ml-onboarding-copy-status.ml-onboarding-copy-fail { color: var(--ml-danger); }
+.ml-onboarding-check { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-size: 12.5px; line-height: 1.55;
+  color: var(--ml-text); overflow-wrap: anywhere; cursor: pointer; }
+.ml-onboarding-check input { flex: none; margin-top: 2px; }
+.ml-onboarding-warn, .ml-warning { padding: 8px 10px; border: 1px solid var(--ml-border); border-radius: var(--ml-radius-md);
+  background: var(--ml-warn-soft); color: var(--ml-warn); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.ml-onboarding-err { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--ml-danger) 38%, var(--ml-border));
+  border-radius: var(--ml-radius-md); background: var(--ml-danger-soft); color: var(--ml-danger); font-size: 12px; line-height: 1.5;
+  overflow-wrap: anywhere; }
+.ml-onboarding-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.ml-onboarding-actions button, .ml-onboarding-row button {
+  max-width: 100%; padding: 6px 12px; border: 1px solid var(--ml-border-strong); border-radius: var(--ml-radius-md);
+  background: var(--ml-surface); color: var(--ml-text); font-size: 12.5px; line-height: 1.4; white-space: normal;
+  overflow-wrap: anywhere; text-align: center; cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+.ml-onboarding-actions button:not(:disabled):hover, .ml-onboarding-row button:not(:disabled):hover {
+  background: var(--ml-surface-hover); border-color: var(--ml-accent); color: var(--ml-text); }
+@media (max-width: 380px) {
+  .ml-onboarding { width: 100%; }
+  .ml-onboarding-actions { justify-content: stretch; }
+  .ml-onboarding-actions button { flex: 1 1 100%; }
+  .ml-onboarding-path { flex-basis: 100%; }
+}
 `
 
 // 会话令牌：宿主进程内随机生成，不落盘、随重启轮换（见 lib/api.js 文件头）。
@@ -1036,6 +1075,19 @@ export function App({ t, locale }) {
   const [cfg, setCfg] = useState(null)
   const [cfgDirty, setCfgDirty] = useState(false)
   const [pluginInfo, setPluginInfo] = useState(null)
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardStep, setWizardStep] = useState(1)
+  const [wizardSaving, setWizardSaving] = useState(false)
+  const [wizardErr, setWizardErr] = useState('')
+  const [wizardProviders, setWizardProviders] = useState([])
+  const [wizardProvidersLoading, setWizardProvidersLoading] = useState(false)
+  const [wizardProvidersErr, setWizardProvidersErr] = useState('')
+  const [wizardInfo, setWizardInfo] = useState(null)
+  const [wizardInfoLoading, setWizardInfoLoading] = useState(false)
+  const [wizardInfoErr, setWizardInfoErr] = useState('')
+  const [wizardCopied, setWizardCopied] = useState('')
+  const [wizardAuditNone, setWizardAuditNone] = useState(false)
+  const [wizardAuditConfirm, setWizardAuditConfirm] = useState(false)
   const [connError, setConnError] = useState('')
   const [paneError, setPaneError] = useState('')
   const [toast, setToast] = useState('')
@@ -1175,9 +1227,81 @@ export function App({ t, locale }) {
     api('/config').then((d) => {
       if (!alive || !d?.ok) return
       if (!languageTouchedRef.current) setLanguagePreference(normalizeLanguagePreference(d.settings?.uiLang))
+      if (d.settings && d.settings.onboardingDone !== true) setWizardOpen(true)
     }).catch(() => {})
     return () => { alive = false }
   }, [])
+  useEffect(() => {
+    if (!wizardOpen || wizardStep !== 2) return
+    let alive = true
+    setWizardProvidersLoading(true)
+    setWizardProvidersErr('')
+    setWizardInfoLoading(true)
+    setWizardInfoErr('')
+    setWizardCopied('')
+    api('/providers').then((d) => {
+      if (!alive) return
+      if (d && d.ok) {
+        setWizardProviders(Array.isArray(d.providers) ? d.providers : [])
+        setWizardProvidersErr('')
+      } else {
+        setWizardProviders([])
+        setWizardProvidersErr(errText(d?.error))
+      }
+    }).catch((e) => { if (alive) { setWizardProviders([]); setWizardProvidersErr(String(e?.message || e || translate(activeUiLanguage, 'error.unknown'))) } })
+      .finally(() => { if (alive) setWizardProvidersLoading(false) })
+    api('/plugin-info').then((d) => {
+      if (!alive) return
+      if (d && d.ok) { setWizardInfo(d); setWizardInfoErr('') }
+      else setWizardInfoErr(errText(d?.error))
+    }).catch((e) => { if (alive) setWizardInfoErr(String(e?.message || e || translate(activeUiLanguage, 'error.unknown'))) })
+      .finally(() => { if (alive) setWizardInfoLoading(false) })
+    return () => { alive = false }
+  }, [wizardOpen, wizardStep])
+  const copyWizardVault = async () => {
+    const text = wizardInfo?.vaultDir || ''
+    if (!text) return
+    setWizardCopied('')
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        setWizardCopied('failed')
+        return
+      }
+      await navigator.clipboard.writeText(text)
+      setWizardCopied('copied')
+    } catch { setWizardCopied('failed') }
+  }
+  const saveWizard = async (mode) => {
+    if (wizardSaving) return
+    const denyAudit = wizardAuditNone === true && wizardAuditConfirm === true
+    const patch = mode === 'strict'
+      ? { auditMode: 'all', onboardingDone: true }
+      : {
+        auditMode: denyAudit ? 'none' : 'all',
+        stmTtlHours: 48,
+        vectorRecall: true,
+        semanticRecall: false,
+        distillEnabled: false,
+        embeddingEnabled: false,
+        personaAutoSynth: false,
+        onboardingDone: true,
+      }
+    setWizardSaving(true)
+    setWizardErr('')
+    try {
+      const r = await api('/config', { method: 'POST', body: { patch } })
+      if (!r || !r.ok) {
+        setWizardErr(tr('onboarding.saveFailed', { error: errText(r && r.error) }))
+        return
+      }
+      setCfg((c) => (c && c.settings ? { ...c, settings: { ...c.settings, ...patch } } : c))
+      setWizardOpen(false)
+    } catch (e) {
+      setWizardErr(tr('onboarding.saveFailed', { error: errText(e?.message || e) }))
+    } finally {
+      setWizardSaving(false)
+    }
+  }
   useEffect(() => { if (tab === 'overview') { loadOverview(); loadPatrol(); loadWorking(); loadSchedule() } }, [tab, loadOverview, loadPatrol, loadWorking, loadSchedule])
   useEffect(() => { if (tab === 'list') loadList() }, [tab, loadList])
   useEffect(() => { if (tab === 'review') loadReview() }, [tab, loadReview])
@@ -2076,6 +2200,119 @@ export function App({ t, locale }) {
       )}
 
       {toast && <div className="ml-toast" role="status" aria-live="polite">{toast}</div>}
+      {wizardOpen && createPortal(
+        <div className="ml-modal-mask">
+          <div className="ml-modal ml-onboarding" role="dialog" aria-modal="true" aria-label={tr('onboarding.title')} data-windows-titlebar>
+            <div className="ml-modal-head">
+              <span>{tr('onboarding.title')}</span>
+              <span className="ml-onboarding-step">{tr('onboarding.stepOf', { current: wizardStep, total: 3 })}</span>
+            </div>
+            <div className="ml-modal-body">
+              {wizardStep === 1 && (
+                <>
+                  <div className="ml-onboarding-title">{tr('onboarding.step1Title')}</div>
+                  <div className="ml-onboarding-desc">{tr('onboarding.step1Desc')}</div>
+                  <ul className="ml-onboarding-list">
+                    <li>{tr('onboarding.bulletStrict')}</li>
+                    <li>{tr('onboarding.bulletLocal')}</li>
+                    <li>{tr('onboarding.bulletNoOutbound')}</li>
+                  </ul>
+                  <div className="ml-onboarding-block">
+                    <div className="ml-onboarding-desc">{tr('onboarding.backupHint')}</div>
+                  </div>
+                  <div className="ml-onboarding-actions">
+                    <button type="button" onClick={() => { setWizardStep(2); setWizardErr() }}>{tr('onboarding.next')}</button>
+                  </div>
+                  {!!wizardErr && <div className="ml-onboarding-err" role="alert">{wizardErr}</div>}
+                </>
+              )}
+              {wizardStep === 2 && (
+                <>
+                  <div className="ml-onboarding-title">{tr('onboarding.step2Title')}</div>
+                  <div className="ml-onboarding-desc">{tr('onboarding.step2Desc')}</div>
+                  <div className="ml-onboarding-block">
+                    <div className="ml-onboarding-block-title">{tr('onboarding.providerTitle')}</div>
+                    {wizardProvidersLoading
+                      ? <div className="ml-onboarding-desc">{tr('onboarding.providerChecking')}</div>
+                      : wizardProvidersErr
+                        ? <div className="ml-onboarding-err">{tr('onboarding.providerError', { error: errText(wizardProvidersErr) })}</div>
+                        : wizardProviders.length
+                          ? <div className="ml-onboarding-desc">{tr('onboarding.providerFound', { count: formatNumber(wizardProviders.length, effectiveLanguage), names: wizardProviders.map((p) => p.name || p.id).join(effectiveLanguage === 'en' ? ', ' : '、') })}</div>
+                          : <div className="ml-onboarding-desc">{tr('onboarding.providerNone')}</div>}
+                  </div>
+                  <div className="ml-onboarding-block">
+                    <div className="ml-onboarding-block-title">{tr('onboarding.vaultTitle')}</div>
+                    {wizardInfoLoading
+                      ? <div className="ml-onboarding-desc">{tr('onboarding.vaultLoading')}</div>
+                      : wizardInfoErr
+                        ? <div className="ml-onboarding-err">{tr('onboarding.vaultError', { error: errText(wizardInfoErr) })}</div>
+                        : wizardInfo?.vaultDir
+                          ? <div className="ml-onboarding-row">
+                              <span className="ml-onboarding-path">{wizardInfo.vaultDir}</span>
+                              <button type="button" aria-label={tr('onboarding.copyAria')} onClick={copyWizardVault}>{tr('onboarding.copy')}</button>
+                            </div>
+                          : <div className="ml-onboarding-desc">{tr('onboarding.vaultEmpty')}</div>}
+                    {wizardCopied === 'copied' && <div className="ml-onboarding-copy-status" role="status">{tr('onboarding.copied')}</div>}
+                    {wizardCopied === 'failed' && <div className="ml-onboarding-copy-status ml-onboarding-copy-fail" role="status">{tr('onboarding.copyFailed')}</div>}
+                  </div>
+                  <div className="ml-onboarding-actions">
+                    <button type="button" onClick={() => { setWizardStep(1); setWizardErr() }}>{tr('onboarding.back')}</button>
+                    <button type="button" onClick={() => { setWizardStep(3); setWizardErr() }}>{tr('onboarding.next')}</button>
+                  </div>
+                  {!!wizardErr && <div className="ml-onboarding-err" role="alert">{wizardErr}</div>}
+                </>
+              )}
+              {wizardStep === 3 && (
+                <>
+                  <div className="ml-onboarding-title">{tr('onboarding.step3Title')}</div>
+                  <div className="ml-onboarding-desc">{tr('onboarding.step3Desc')}</div>
+                  <div className="ml-onboarding-block">
+                    <div className="ml-onboarding-block-title">{tr('onboarding.optionStrictTitle')}</div>
+                    <div className="ml-onboarding-desc">{tr('onboarding.optionStrictDesc')}</div>
+                    <div className="ml-onboarding-actions">
+                      <button type="button" onClick={() => saveWizard('strict')} disabled={wizardSaving}>{wizardSaving ? tr('onboarding.saving') : tr('onboarding.optionStrictAction')}</button>
+                    </div>
+                  </div>
+                  <div className="ml-onboarding-block">
+                    <div className="ml-onboarding-block-title">{tr('onboarding.optionRecommendedTitle')}</div>
+                    <div className="ml-onboarding-desc">{tr('onboarding.optionRecommendedDesc')}</div>
+                    <ul className="ml-onboarding-list">
+                      <li>{tr('onboarding.recommendedAudit')}</li>
+                      <li>{tr('onboarding.recommendedStm')}</li>
+                      <li>{tr('onboarding.recommendedVector')}</li>
+                      <li>{tr('onboarding.recommendedSemantic')}</li>
+                      <li>{tr('onboarding.recommendedDistill')}</li>
+                      <li>{tr('onboarding.recommendedEmbedding')}</li>
+                      <li>{tr('onboarding.recommendedPersona')}</li>
+                    </ul>
+                    <div className="ml-onboarding-actions">
+                      <button type="button" onClick={() => saveWizard('recommended')} disabled={wizardSaving || (wizardAuditNone && !wizardAuditConfirm)}>{wizardSaving ? tr('onboarding.saving') : tr('onboarding.optionRecommendedAction')}</button>
+                    </div>
+                  </div>
+                  <label className="ml-onboarding-check">
+                    <input type="checkbox" checked={wizardAuditNone} onChange={(e) => { const v = e.target.checked; setWizardAuditNone(v); if (!v) setWizardAuditConfirm(false); setWizardErr() }} />
+                    <span>{tr('onboarding.auditNoneLabel')}</span>
+                  </label>
+                  {wizardAuditNone && (
+                    <>
+                      <div className="ml-onboarding-warn">{tr('onboarding.auditNoneWarn')}</div>
+                      <label className="ml-onboarding-check">
+                        <input type="checkbox" checked={wizardAuditConfirm} onChange={(e) => { setWizardAuditConfirm(e.target.checked); setWizardErr() }} />
+                        <span>{tr('onboarding.auditNoneConfirm')}</span>
+                      </label>
+                    </>
+                  )}
+                  <div className="ml-onboarding-actions">
+                    <button type="button" onClick={() => { setWizardStep(2); setWizardErr() }} disabled={wizardSaving}>{tr('onboarding.back')}</button>
+                  </div>
+                  {!!wizardErr && <div className="ml-onboarding-err" role="alert">{wizardErr}</div>}
+                </>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
     </I18nContext.Provider>
   )

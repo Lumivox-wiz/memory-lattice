@@ -59,6 +59,7 @@ export const Config = z.object({
   enabled: z.boolean().default(true),
   // 界面语言：auto = 跟随 DSH 宿主语言；zh-CN / en = 用户手动选择（优先于宿主）
   uiLang: z.union([z.const('auto'), z.const('zh-CN'), z.const('en')]).default('auto'),
+  onboardingDone: z.boolean().default(false),
   autoCapture: z.boolean().default(true),
   autoRecall: z.boolean().default(true),
   vaultDir: z.string().default(''),

@@ -4855,6 +4855,154 @@ console.log('\n[37] T4.2b schedule health card UI & i18n guards')
     JSON.stringify({ fstLen: fstSrc.length, timeSafe, schedCssLen: schedCss.length, badVars: schedVars.filter((v) => !v.startsWith('--ml-')), schedWrapOk, schedFontSizes, schedFontOk }))
 }
 
+// ============ 38. T2.2b 首次启动向导守卫、负向控制与 README ============
+console.log('\n[38] T2.2b onboarding wizard guards')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const i18nSrc = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8')
+  const indexSrc = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const wIndex = await import('../index.js')
+  const onboardingSchema = wIndex.Config?.dict?.onboardingDone
+  const wSchemaKeys = Object.keys(wIndex.Config?.dict || {}).filter((k) => k !== 'vaultDir')
+  let wPatch = null
+  const wSettings = {}
+  const wHandler = createApi({
+    vaultDir: () => ROOT, sessionToken: 'test-token',
+    getSettings: () => ({ ...wSettings }), configKeys: wSchemaKeys,
+    applySettings: async (patch) => { wPatch = patch; Object.assign(wSettings, patch) },
+  })
+  const wPost = await callApi(wHandler, '/config', { method: 'POST', body: { patch: { onboardingDone: true } } })
+  const wGet = await callApi(wHandler, '/config')
+  check('T2.2b 配置兼容：onboardingDone 默认 false、configKeys 导出且可写',
+    onboardingSchema?.type === 'boolean'
+    && onboardingSchema?.meta?.default === false
+    && indexSrc.includes('  onboardingDone: z.boolean().default(false),')
+    && indexSrc.includes("configKeys: Object.keys(Config.dict || {}).filter((k) => k !== 'vaultDir'),")
+    && wSchemaKeys.includes('onboardingDone') && wSchemaKeys.includes('auditMode') && !wSchemaKeys.includes('vaultDir')
+    && wPost.code === 200 && eq(wPost.body.applied, ['onboardingDone'])
+    && wPatch?.onboardingDone === true
+    && wGet.code === 200 && wGet.body?.settings?.onboardingDone === true,
+    JSON.stringify({ type: onboardingSchema?.type, def: onboardingSchema?.meta?.default, keysHasOnboarding: wSchemaKeys.includes('onboardingDone'), postCode: wPost.code, applied: wPost.body?.applied, get: wGet.body?.settings?.onboardingDone }))
+
+  const startupStart = clientSrc.indexOf('  // 启动时读取已持久化的手动语言选择')
+  const startupEnd = startupStart >= 0 ? clientSrc.indexOf('\n  }, [])', startupStart) : -1
+  const startupBlock = startupStart >= 0 && startupEnd > startupStart ? clientSrc.slice(startupStart, startupEnd) : ''
+  const wizardStart = clientSrc.indexOf('{wizardOpen && createPortal(')
+  const wizardEnd = wizardStart >= 0 ? clientSrc.indexOf('document.body,', wizardStart) : -1
+  const wizardUi = wizardStart >= 0 && wizardEnd > wizardStart ? clientSrc.slice(wizardStart, wizardEnd) : ''
+  const provStart = clientSrc.indexOf('    if (!wizardOpen || wizardStep !== 2) return')
+  const provEnd = provStart >= 0 ? clientSrc.indexOf('\n  }, [wizardOpen, wizardStep])', provStart) : -1
+  const provBlock = provStart >= 0 && provEnd > provStart ? clientSrc.slice(provStart, provEnd) : ''
+  const copyStart = clientSrc.indexOf('  const copyWizardVault = async () => {')
+  const copyEnd = copyStart >= 0 ? clientSrc.indexOf('\n  const saveWizard = async (mode) => {', copyStart) : -1
+  const copyBlock = copyStart >= 0 && copyEnd > copyStart ? clientSrc.slice(copyStart, copyEnd) : ''
+  const requiredWizardKeys = [
+    'title', 'stepOf', 'step1Title', 'bulletStrict', 'bulletLocal', 'bulletNoOutbound', 'backupHint',
+    'step2Title', 'providerTitle', 'vaultTitle',
+    'step3Title', 'optionStrictTitle', 'optionRecommendedTitle',
+    'recommendedAudit', 'recommendedStm', 'recommendedVector', 'recommendedSemantic',
+    'recommendedDistill', 'recommendedEmbedding', 'recommendedPersona',
+    'auditNoneLabel', 'auditNoneWarn', 'auditNoneConfirm',
+    'optionStrictAction', 'optionRecommendedAction',
+  ]
+  const wizardOpenTrueCount = (clientSrc.match(/setWizardOpen\(true\)/g) || []).length
+  const wizardModalOk = wizardUi.includes('className="ml-modal ml-onboarding" role="dialog" aria-modal="true"')
+    && wizardUi.includes('<div className="ml-modal-mask">')
+    && !wizardUi.includes('×')
+    && !wizardUi.includes('setWizardOpen(false)')
+    && !/className="ml-modal-mask"[^>]*onClick/.test(wizardUi)
+  const wizardStepsOk = ['1', '2', '3'].every((n) => wizardUi.includes('{wizardStep === ' + n + ' && ('))
+  const wizardKeysOk = requiredWizardKeys.every((k) => wizardUi.includes("tr('onboarding." + k + "'"))
+  const wizardCfgSecCount = (clientSrc.match(/className="ml-cfg-sec"/g) || []).length
+  const step2LoadOk = provBlock.length > 0
+    && provBlock.includes("api('/providers')") && provBlock.includes("api('/plugin-info')")
+    && !provBlock.includes('method: \'POST\'') && !provBlock.includes("api('/config'")
+  const copyFallbackOk = copyBlock.length > 0
+    && copyBlock.includes('navigator.clipboard')
+    && copyBlock.includes("setWizardCopied('failed')")
+    && (copyBlock.match(/setWizardCopied\('failed'\)/g) || []).length >= 2
+    && wizardUi.includes("tr('onboarding.copyFailed')")
+  check('T2.2b 向导 UI 结构：启动读取 /config 条件打开，3 步模态与键/关闭/复制兜底',
+    startupBlock.length > 0
+    && startupBlock.includes("api('/config').then((d) => {")
+    && startupBlock.includes('if (d.settings && d.settings.onboardingDone !== true) setWizardOpen(true)')
+    && !startupBlock.includes('method: \'POST\'') && !startupBlock.includes('saveWizard')
+    && wizardOpenTrueCount === 1
+    && wizardUi.length > 0 && wizardModalOk && wizardStepsOk && wizardKeysOk
+    && wizardCfgSecCount === 5
+    && step2LoadOk && copyFallbackOk,
+    JSON.stringify({ startupLen: startupBlock.length, wizardUiLen: wizardUi.length, wizardModalOk, wizardStepsOk, wizardKeysOk, wizardCfgSecCount, provLen: provBlock.length, copyLen: copyBlock.length, copyFallbackOk }))
+
+  const swStart = clientSrc.indexOf('  const saveWizard = async (mode) => {')
+  const swEnd = swStart >= 0 ? clientSrc.indexOf("\n  useEffect(() => { if (tab === 'overview')", swStart) : -1
+  const swBlock = swStart >= 0 && swEnd > swStart ? clientSrc.slice(swStart, swEnd) : ''
+  const saveCalls = (clientSrc.match(/saveWizard\(/g) || []).length
+  const saveCallbacksOk = saveCalls === 2
+    && wizardUi.includes("onClick={() => saveWizard('strict')} disabled={wizardSaving}")
+    && wizardUi.includes("onClick={() => saveWizard('recommended')} disabled={wizardSaving || (wizardAuditNone && !wizardAuditConfirm)}")
+  const strictPatchOk = swBlock.includes("? { auditMode: 'all', onboardingDone: true }")
+  const recMatch = swBlock.match(/: \{\n        auditMode: denyAudit \? 'none' : 'all',([\s\S]*?)\n      \}/)
+  const recPatch = recMatch ? recMatch[0] : ''
+  const recKeys = recMatch
+    ? ['auditMode', ...recMatch[1].split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(':')[0].trim())]
+    : []
+  const expectedRecKeys = ['auditMode', 'stmTtlHours', 'vectorRecall', 'semanticRecall', 'distillEnabled', 'embeddingEnabled', 'personaAutoSynth', 'onboardingDone']
+  const recValuesOk = [
+    "auditMode: denyAudit ? 'none' : 'all',", 'stmTtlHours: 48,', 'vectorRecall: true,', 'semanticRecall: false,',
+    'distillEnabled: false,', 'embeddingEnabled: false,', 'personaAutoSynth: false,', 'onboardingDone: true,',
+  ].every((line) => recPatch.includes(line))
+  const noForbiddenPatchKeys = !swBlock.includes('backupAuto') && !swBlock.includes('backupEncrypt') && !swBlock.includes('vaultDir')
+  const denyAuditOk = swBlock.includes('const denyAudit = wizardAuditNone === true && wizardAuditConfirm === true')
+    && swBlock.includes("auditMode: denyAudit ? 'none' : 'all',")
+  const saveGuardUiOk = (wizardUi.match(/disabled=\{wizardSaving/g) || []).length >= 2
+    && (wizardUi.match(/wizardSaving \? tr\('onboarding\.saving'\)/g) || []).length === 2
+  const failBranchOk = swBlock.includes("if (!r || !r.ok) {\n        setWizardErr(tr('onboarding.saveFailed', { error: errText(r && r.error) }))\n        return\n      }")
+    && swBlock.includes("setWizardErr(tr('onboarding.saveFailed', { error: errText(e?.message || e) }))")
+  const closeCalls = (swBlock.match(/setWizardOpen\(false\)/g) || []).length
+  const closeAfterSuccess = swBlock.indexOf('setCfg(') >= 0 && swBlock.indexOf('setWizardOpen(false)') > swBlock.indexOf('setCfg(')
+  const savingStateOk = swBlock.includes('if (wizardSaving) return')
+    && swBlock.includes('setWizardSaving(true)') && swBlock.includes('setWizardSaving(false)')
+  check('T2.2b 保存与安全边界：仅按钮回调保存、严格/推荐 patch 精确、免审双确认、失败保持打开',
+    swBlock.length > 0 && saveCallbacksOk
+    && strictPatchOk
+    && eq(recKeys, expectedRecKeys) && recValuesOk && noForbiddenPatchKeys
+    && denyAuditOk
+    && wizardUi.includes('disabled={wizardSaving || (wizardAuditNone && !wizardAuditConfirm)}')
+    && saveGuardUiOk
+    && failBranchOk && closeCalls === 1 && closeAfterSuccess
+    && savingStateOk,
+    JSON.stringify({ swLen: swBlock.length, saveCalls, strictPatchOk, recKeys, recValuesOk, noForbiddenPatchKeys, denyAuditOk, saveGuardUiOk, failBranchOk, closeCalls, closeAfterSuccess, savingStateOk }))
+
+  const zhDict = i18n.MESSAGES['zh-CN']
+  const enDict = i18n.MESSAGES.en
+  const placeholderSet = (s) => [...String(s ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+  const zhWizardKeys = Object.keys(zhDict).filter((k) => k.startsWith('onboarding.')).sort()
+  const enWizardKeys = Object.keys(enDict).filter((k) => k.startsWith('onboarding.')).sort()
+  const expectedPlaceholders = {
+    'onboarding.stepOf': 'current,total',
+    'onboarding.providerFound': 'count,names',
+    'onboarding.providerError': 'error',
+    'onboarding.vaultError': 'error',
+    'onboarding.saveFailed': 'error',
+  }
+  const placeholdersOk = zhWizardKeys.every((k) => placeholderSet(zhDict[k]) === placeholderSet(enDict[k]))
+    && Object.entries(expectedPlaceholders).every(([k, v]) => placeholderSet(zhDict[k]) === v && placeholderSet(enDict[k]) === v)
+  const requiredWizardI18nOk = requiredWizardKeys.every((k) => zhWizardKeys.includes('onboarding.' + k) && enWizardKeys.includes('onboarding.' + k))
+  const enTextOk = enWizardKeys.every((k) => typeof enDict[k] === 'string' && enDict[k].trim().length > 0 && !/[\u4e00-\u9fff]/.test(enDict[k]))
+  const zhTextOk = zhWizardKeys.every((k) => typeof zhDict[k] === 'string' && zhDict[k].trim().length > 0)
+  const inSourceTwice = zhWizardKeys.every((k) => (i18nSrc.match(new RegExp("'" + k.replace(/\./g, '\\.') + "':", 'g')) || []).length === 2)
+  const wizardTrKeys = [...wizardUi.matchAll(/tr\('(onboarding\.[A-Za-z0-9.]+)'/g)].map((m) => m[1])
+  const wizardTrOk = wizardTrKeys.length >= requiredWizardKeys.length
+    && wizardTrKeys.every((k) => zhWizardKeys.includes(k) && enWizardKeys.includes(k))
+  const wizardUiCopy = wizardUi.replace(/effectiveLanguage === 'en' \? ', ' : '、'/g, '')
+  const wizardNoHardcoded = !/[\u4e00-\u9fff]/.test(wizardUiCopy) && !/[\u3000-\u303f\uff00-\uffef]/.test(wizardUiCopy)
+  check('T2.2b i18n 完整性：onboarding.* 中英键集/占位符一致，英文非空非中文且向导无硬编码中文',
+    zhWizardKeys.length >= 44 && eq(zhWizardKeys, enWizardKeys)
+    && requiredWizardI18nOk && placeholdersOk && enTextOk && zhTextOk && inSourceTwice
+    && wizardTrOk && wizardNoHardcoded,
+    JSON.stringify({ zh: zhWizardKeys.length, en: enWizardKeys.length, requiredWizardI18nOk, placeholdersOk, enTextOk, zhTextOk, inSourceTwice, wizardTrCount: wizardTrKeys.length, wizardTrOk, wizardNoHardcoded }))
+}
+
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
 const saidSmoke = Number((/npm test\s+#\s*(\d+)\s*项守卫/.exec(readme) || [])[1])
 check('README 声明的守卫数与实测一致', saidSmoke === pass + fail + 1, `README=${saidSmoke} 实测=${pass + fail + 1}`)
