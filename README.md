@@ -133,7 +133,8 @@ pwsh -File deploy.ps1          # 拷贝进 profile + 注册 bundle（DSH_HOME �
 - **自动跟随**：默认偏好为「自动跟随 DSH」。宿主语言为中文时显示简体中文，为英文时显示 English，无法识别的语言回退简体中文；宿主语言变化时，已打开的面板会实时跟随。
 - **手动切换**：打开侧栏底部 🧠 面板 → **配置** → 顶部「通用偏好 → 界面语言」，选择「自动跟随 DSH / 简体中文 / English」。切换**立即生效并自动保存**，不需要点「保存配置」，不会刷新面板，也不会丢失当前标签页、折叠状态与未保存的配置修改。
 - **重启后保持**：手动选择保存在插件设置中，完全退出并重启 DSH 后仍会保留；切回「自动跟随 DSH」即可恢复跟随宿主语言。
-- **翻译范围**：界面标题、导航、按钮、表单、提示、Toast、错误提示以及日期/数字格式均已本地化；**你保存的记忆正文、标题与标签不会被自动翻译**。部分后端生成内容（如夜巡报告正文、人格本地兜底内容、Agent 工具说明与回执）仍可能为中文。
+- **翻译范围**：界面标题、导航、按钮、表单、提示、Toast、错误提示以及日期/数字格式均已本地化；**你保存的记忆正文、标题与标签不会被自动翻译**。
+- **后端生成内容语言**：跟随 `uiLang`。蒸馏、语义扩写、人格画像、夜巡报告以及手动 API（`/patrol`、`/persona`、`/persona/synthesize`）在 `uiLang='en'` 时使用英文 prompt/模板；其余（含 `auto`、未设置、`zh-CN`）回退简体中文。用户已有记忆的标题/正文/标签及已有快照不翻译；不新增第二套语言配置；LLM prompt 明确要求输出语言；无 LLM 时本地 fallback 模板为双语；仍无新增出站。Agent 工具说明与回执仍为中文（未纳入本轮后端生成内容语言切换）。
 
 ## English Usage / Language
 
@@ -146,7 +147,7 @@ A concise English quick start; the detailed documentation above is in Chinese.
   - **Follow DSH host language** (default) follows the DSH host language live and falls back to Simplified Chinese for unrecognized languages.
   - **简体中文 / English** are manual overrides. Changes apply immediately and are saved automatically without reloading the panel or discarding unsaved settings, the current tab, or edited form values.
   - A manual choice is kept after a full DSH restart; switch back to follow-the-host to return to automatic behavior.
-- **What is translated**: all panel chrome, buttons, dialogs, toasts, empty/loading states, known server error messages, and date/number formatting. Your memory titles, bodies, and tags are never auto-translated; some backend-generated content (patrol report bodies, local persona fallback text, agent tool descriptions/results) may remain in Chinese.
+- **What is translated**: all panel chrome, buttons, dialogs, toasts, empty/loading states, known server error messages, and date/number formatting. Your memory titles, bodies, tags, and existing snapshots are never auto-translated. Backend-generated content follows `uiLang`: distillation, semantic expansion, persona profiles, patrol reports, and the manual APIs (`/patrol`, `/persona`, `/persona/synthesize`) use English prompts/templates when `uiLang='en'`; `auto`, unset, and `zh-CN` fall back to Simplified Chinese. There is no second language setting, LLM prompts explicitly require the output language, local fallback templates are bilingual, and no new outbound calls are added. Agent tool descriptions/results remain in Chinese (outside this backend content language scope).
 
 ## 首次启动向导
 
@@ -399,8 +400,8 @@ node tools/bench.mjs --sizes 5000,20000 --queries 20 --json --out <结果.json>
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 567 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（264 条）
+npm test               # 570 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（267 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 ```
 

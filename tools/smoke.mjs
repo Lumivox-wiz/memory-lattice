@@ -4392,7 +4392,7 @@ console.log('\n[32] T2.1 raw capture cleanup')
     && fbRow.body.includes('用户：蒸馏失败后') && !fbRow.body.includes('# 会话标题')
     && rfb2.written === 0 && rfb2.skippedDuplicate === 1
     && rfbOther.written === 0 && rfbOther.skippedDuplicate === 1
-    && capSrc.includes('const items = await distillTurn(llm, route, text)'),
+    && capSrc.includes('const items = await distillTurn(llm, route, text, { lang })'),
     JSON.stringify({ rfb, fbRow: fbRow && { title: fbRow.title, source: fbRow.source }, rfb2, rfbOther }))
 }
 
@@ -6531,6 +6531,272 @@ console.log('\n[50] T2.3 review summary/duplicates/shortcuts guards')
       i18nKeysOk, placeholdersOk, inSourceTwice,
       reviewKeys: reviewKeys.length, zhReview: zhReviewAll.length, enReview: enReviewAll.length,
     }))
+}
+
+// ============ 51. T6.3 后端内容语言（persona/patrol 双语模板与运行时） ============
+console.log('\n[51] T6.3 backend content language')
+{
+  const { runPatrol, patrolTemplate } = await import('../lib/patrol.js')
+  const material = [
+    { title: '偏好中文标题', kind: 'preference' },
+    { title: 'Keep English Title', kind: 'decision' },
+  ]
+  const personaEn = buildFallbackPersona(material, 'en')
+  const personaZh = buildFallbackPersona(material)
+  const personaTemplateOk = personaEn.includes('# User Profile (auto-aggregated @')
+    && personaEn.includes('## Preferences')
+    && personaEn.includes('## Key Decisions')
+    && personaEn.includes('偏好中文标题')
+    && personaEn.includes('Keep English Title')
+    && !personaEn.includes('# 用户画像')
+    && personaZh.includes('# 用户画像（自动聚合 @')
+    && personaZh.includes('## 偏好')
+    && personaZh.includes('## 关键决策')
+    && personaZh.includes('偏好中文标题')
+    && personaZh.includes('Keep English Title')
+    && !personaZh.includes('# User Profile')
+
+  const roots = []
+  const mkRoot = (tag) => {
+    const r = mkdtempSync(path.join(tmpdir(), `ml-t63-lang-${tag}-`))
+    roots.push(r)
+    return r
+  }
+  let personaRuntimeOk = false
+  let personaDefaultOk = false
+  let patrolRuntimeOk = false
+  let patrolTemplateOk = false
+  const diag = {}
+  try {
+    const rootEn = mkRoot('persona-en')
+    const enId = store.writeMemory(rootEn, { layer: 'ltm', kind: 'trait', title: '偏好中文标题', body: '后端生成英文画像时保留原中文标题', status: 'active' }).id
+    getDb(rootEn).prepare('UPDATE memories SET strength = 3.0 WHERE id = ?').run(enId)
+    const snapEn = await synthesizePersona(rootEn, null, null, { lang: 'en' })
+    const snapEnRow = getDb(rootEn).prepare('SELECT summary FROM persona_snapshots ORDER BY id DESC LIMIT 1').get()
+    personaRuntimeOk = snapEn.ok === true && snapEn.mode === 'fallback'
+      && snapEn.content.includes('# User Profile')
+      && !snapEn.content.includes('# 用户画像')
+      && !!snapEnRow && String(snapEnRow.summary).includes('偏好中文标题')
+
+    const rootZh = mkRoot('persona-zh')
+    const zhId = store.writeMemory(rootZh, { layer: 'ltm', kind: 'trait', title: '偏好中文标题', body: '默认调用仍生成中文画像', status: 'active' }).id
+    getDb(rootZh).prepare('UPDATE memories SET strength = 3.0 WHERE id = ?').run(zhId)
+    const snapZh = await synthesizePersona(rootZh, null, null)
+    personaDefaultOk = snapZh.ok === true && snapZh.mode === 'fallback'
+      && snapZh.content.includes('# 用户画像')
+      && !snapZh.content.includes('# User Profile')
+
+    const rootPatrol = mkRoot('patrol')
+    const patrolId = store.writeMemory(rootPatrol, { layer: 'ltm', kind: 'knowledge', title: '夜巡中文标题记忆', body: '从未召回的中文标题条目', status: 'active' }).id
+    const oldStamp = new Date(Date.UTC(2026, 10, 1, 0, 0, 0)).toISOString()
+    getDb(rootPatrol).prepare('UPDATE memories SET strength = 2.0, hits = 0, created_at = ? WHERE id = ?').run(oldStamp, patrolId)
+    const patrolNow = Date.UTC(2026, 11, 20, 10, 0, 0)
+    const pEn = runPatrol(rootPatrol, { now: patrolNow, force: true, lang: 'en' })
+    const pEnMd = pEn.ok ? readFileSync(pEn.path, 'utf8') : ''
+    const pZh = runPatrol(rootPatrol, { now: patrolNow, force: true, lang: 'zh-CN' })
+    const pZhMd = pZh.ok ? readFileSync(pZh.path, 'utf8') : ''
+    const pDefault = runPatrol(rootPatrol, { force: true })
+    patrolRuntimeOk = pEn.ok === true
+      && pEnMd.includes('# Memory Lattice Patrol Report ·')
+      && pEnMd.includes('## ① Never recalled')
+      && pEnMd.includes('> This report only lists leads')
+      && pEnMd.includes('夜巡中文标题记忆')
+      && !pEnMd.includes('# 忆枢夜巡报告')
+      && String(pEn.summary).startsWith('Never hit')
+      && pZh.ok === true
+      && pZhMd.includes('# 忆枢夜巡报告')
+      && pZhMd.includes('## ① 久未命中')
+      && pZhMd.includes('夜巡中文标题记忆')
+      && String(pZh.summary).startsWith('久未命中')
+      && pDefault.ok === true && String(pDefault.summary).startsWith('久未命中')
+    patrolTemplateOk = patrolTemplate('en').s1(2).includes('Never recalled (2)')
+      && patrolTemplate('zh-CN').s1(2).includes('久未命中（2）')
+      && patrolTemplate().s1(2).includes('久未命中（2）')
+    Object.assign(diag, {
+      snapEn: { ok: snapEn.ok, mode: snapEn.mode, hasEnHeading: snapEn.content.includes('# User Profile'), hasZhHeading: snapEn.content.includes('# 用户画像'), summaryKeepsTitle: !!snapEnRow && String(snapEnRow.summary).includes('偏好中文标题') },
+      snapZh: { ok: snapZh.ok, mode: snapZh.mode, hasZhHeading: snapZh.content.includes('# 用户画像'), hasEnHeading: snapZh.content.includes('# User Profile') },
+      patrol: { enOk: pEn.ok, zhOk: pZh.ok, defaultOk: pDefault.ok, enSummaryHead: String(pEn.summary || '').slice(0, 12), zhSummaryHead: String(pZh.summary || '').slice(0, 12), enMdLen: pEnMd.length, zhMdLen: pZhMd.length },
+    })
+  } finally {
+    for (const r of roots) {
+      try { closeDb(r) } catch {}
+      try { rmSync(r, { recursive: true, force: true }) } catch {}
+    }
+  }
+
+  check('T6.3 后端内容语言（persona/patrol 双语模板与运行时）：英文模板/运行时输出英文且保留原中文标题，默认与 zh-CN 保持中文，夜巡报告与摘要随语言切换',
+    personaTemplateOk && personaRuntimeOk && personaDefaultOk && patrolRuntimeOk && patrolTemplateOk,
+    JSON.stringify({ personaTemplateOk, personaRuntimeOk, personaDefaultOk, patrolRuntimeOk, patrolTemplateOk, ...diag }))
+}
+
+// ============ 52. T6.3 后端生成 prompt 语言指令与调用方传参（静态守卫） ============
+console.log('\n[52] T6.3 backend prompt language instructions & caller args')
+{
+  const readSrc = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+  const capSrc = readSrc('lib/capture.js')
+  const semSrc = readSrc('lib/semantic.js')
+  const perSrc = readSrc('lib/persona.js')
+  const patSrc = readSrc('lib/patrol.js')
+  const idxSrc = readSrc('index.js')
+  const apiSrc = readSrc('lib/api.js')
+
+  const capZhAt = capSrc.indexOf('export const DISTILL_SYSTEM_ZH')
+  const capEnAt = capSrc.indexOf('export const DISTILL_SYSTEM_EN')
+  const capEndAt = capSrc.indexOf('export const DISTILL_SYSTEM =', capEnAt)
+  const capZhBlock = capZhAt >= 0 && capEnAt > capZhAt ? capSrc.slice(capZhAt, capEnAt) : ''
+  const capEnBlock = capEnAt >= 0 && capEndAt > capEnAt ? capSrc.slice(capEnAt, capEndAt) : ''
+  const capOk = capZhAt >= 0 && capEnAt > capZhAt
+    && capZhBlock.includes('输出语言：简体中文')
+    && capEnBlock.includes('Output language: English')
+    && capSrc.includes("export async function distillTurn(llm, route, turnText, { maxTokens = 1500, lang = 'zh-CN' } = {})")
+    && capSrc.includes("export async function captureTurn({ root, llm, route, turnText, sessionId = '', captureMinChars = 200, distillEnabled = true, dedupThreshold = 0.85, submittedBy = 'deepseek-harness', lang = 'zh-CN' })")
+    && capSrc.includes('const items = await distillTurn(llm, route, text, { lang })')
+    && capSrc.includes('system: isEnglish(lang) ? DISTILL_SYSTEM_EN : DISTILL_SYSTEM_ZH,')
+
+  const semZhAt = semSrc.indexOf('export const SYSTEM_ZH')
+  const semEnAt = semSrc.indexOf('export const SYSTEM_EN')
+  const semEndAt = semSrc.indexOf('export const SYSTEM =', semEnAt)
+  const semZhBlock = semZhAt >= 0 && semEnAt > semZhAt ? semSrc.slice(semZhAt, semEnAt) : ''
+  const semEnBlock = semEnAt >= 0 && semEndAt > semEnAt ? semSrc.slice(semEnAt, semEndAt) : ''
+  const semOk = semZhAt >= 0 && semEnAt > semZhAt
+    && semZhBlock.includes('输出语言：简体中文')
+    && semEnBlock.includes('Output language: English')
+    && semSrc.includes("export async function expandQuery(llm, route, query, { lang = 'zh-CN' } = {})")
+    && semSrc.includes("const cacheKey = `${en ? 'en' : 'zh'}:${key}`")
+    && semSrc.includes('system: en ? SYSTEM_EN : SYSTEM_ZH,')
+
+  const perZhAt = perSrc.indexOf('export const PERSONA_SYSTEM_ZH')
+  const perEnAt = perSrc.indexOf('export const PERSONA_SYSTEM_EN')
+  const perEndAt = perSrc.indexOf('/**', perEnAt)
+  const perZhBlock = perZhAt >= 0 && perEnAt > perZhAt ? perSrc.slice(perZhAt, perEnAt) : ''
+  const perEnBlock = perEnAt >= 0 && perEndAt > perEnAt ? perSrc.slice(perEnAt, perEndAt) : ''
+  const perOk = perZhAt >= 0 && perEnAt > perZhAt && perEndAt > perEnAt
+    && perZhBlock.includes('输出语言：简体中文')
+    && perEnBlock.includes('Output language: English')
+    && perSrc.includes("export function buildFallbackPersona(material, lang = 'zh-CN')")
+    && perSrc.includes("export function currentPersona(root, lang = 'zh-CN')")
+    && perSrc.includes("export async function synthesizePersona(root, llm, route, { trigger = 'scheduled', lang = 'zh-CN' } = {})")
+    && perSrc.includes('system: en ? PERSONA_SYSTEM_EN : PERSONA_SYSTEM_ZH,')
+
+  const patOk = patSrc.includes("export function patrolTemplate(lang = 'zh-CN')")
+    && patSrc.includes("export function runPatrol(root, { now = Date.now(), force = false, lang = 'zh-CN' } = {})")
+
+  const langHelper = "const contentLangOf = (settings) => (String(settings?.uiLang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN')"
+  const cfgLangCount = (idxSrc.match(/lang: contentLangOf\(cfg\)/g) || []).length
+  const cfgAt = idxSrc.indexOf('export const Config = z.object({')
+  const cfgEndAt = cfgAt >= 0 ? idxSrc.indexOf('\n})', cfgAt) : -1
+  const cfgBlock = cfgAt >= 0 && cfgEndAt > cfgAt ? idxSrc.slice(cfgAt, cfgEndAt) : ''
+  const idxOk = idxSrc.includes(langHelper)
+    && cfgLangCount >= 4
+    && idxSrc.includes('currentPersona(root, contentLangOf(cfg))')
+    && cfgBlock.includes('uiLang:')
+    && !/backendLang|contentLang|contentLanguage/.test(cfgBlock)
+
+  const apiOk = apiSrc.includes(langHelper)
+    && apiSrc.includes('runPatrol(root, { force: true, lang: contentLangOf(getSettings()) })')
+    && apiSrc.includes('currentPersona(root, contentLangOf(getSettings()))')
+    && apiSrc.includes("synthesizePersona(root, llm, route, { trigger: 'manual', lang: contentLangOf(st) })")
+
+  const noOutboundFetch = [capSrc, semSrc, perSrc, patSrc, idxSrc, apiSrc].every((s) => !s.includes('fetch('))
+
+  check('T6.3 后端生成 prompt 语言指令与调用方传参：蒸馏/语义扩写/画像/夜巡按 lang 切换双语提示且默认中文，调用方按 uiLang 传 lang，无新增语言配置与 fetch 出站',
+    capOk && semOk && perOk && patOk && idxOk && apiOk && noOutboundFetch,
+    JSON.stringify({ capOk, semOk, perOk, patOk, idxOk, apiOk, noOutboundFetch, cfgLangCount }))
+}
+
+// ============ 53. T6.3 后端 API 手动路径跟随 uiLang（运行时守卫） ============
+console.log('\n[53] T6.3 API manual paths follow uiLang')
+{
+  const roots = []
+  const mkRoot = (tag) => {
+    const r = mkdtempSync(path.join(tmpdir(), `ml-t63-api-${tag}-`))
+    roots.push(r)
+    return r
+  }
+  const oldStamp = new Date(Date.UTC(2026, 10, 1, 0, 0, 0)).toISOString()
+  const seedTrait = (root) => {
+    const m = store.writeMemory(root, { layer: 'ltm', kind: 'trait', title: '中文画像标题', body: '后端 API 手动路径保留原中文标题', status: 'active' })
+    getDb(root).prepare('UPDATE memories SET status = ?, kind = ?, strength = ?, hits = 0, created_at = ? WHERE id = ?')
+      .run('active', 'trait', 3.0, oldStamp, m.id)
+    return m.id
+  }
+  let enOk = false
+  let synthOk = false
+  let patrolEnOk = false
+  let autoOk = false
+  let patrolZhOk = false
+  let synthZhOk = false
+  const diag = {}
+  try {
+    const root1 = mkRoot('en')
+    seedTrait(root1)
+    const st1 = { uiLang: 'en', auditMode: 'all' }
+    const api1 = createApi({
+      vaultDir: () => root1,
+      sessionToken: 'test-token',
+      getSettings: () => ({ ...st1 }),
+      getLlm: () => null,
+      configKeys: [],
+    })
+    const p1 = await callApi(api1, '/persona')
+    enOk = p1.code === 200 && p1.body?.ok === true
+      && String(p1.body?.current?.content || '').includes('# User Profile')
+      && !String(p1.body?.current?.content || '').includes('# 用户画像')
+      && String(p1.body?.current?.content || '').includes('中文画像标题')
+      && p1.body?.current?.exact === false
+
+    const s1 = await callApi(api1, '/persona/synthesize', { method: 'POST', body: {} })
+    const p1b = await callApi(api1, '/persona')
+    synthOk = s1.code === 200 && s1.body?.ok === true && s1.body?.mode === 'fallback'
+      && String(s1.body?.content || '').includes('# User Profile')
+      && !String(s1.body?.content || '').includes('# 用户画像')
+      && String(p1b.body?.current?.content || '').includes('# User Profile')
+
+    const pt1 = await callApi(api1, '/patrol', { method: 'POST', body: {} })
+    const pt1Md = pt1.code === 200 && pt1.body?.path ? readFileSync(pt1.body.path, 'utf8') : ''
+    patrolEnOk = pt1.code === 200 && pt1.body?.ok === true
+      && String(pt1.body?.summary || '').startsWith('Never hit')
+      && pt1Md.includes('# Memory Lattice Patrol Report ·')
+      && pt1Md.includes('## ① Never recalled')
+      && pt1Md.includes('中文画像标题')
+
+    const root2 = mkRoot('zh')
+    seedTrait(root2)
+    const st2 = { uiLang: 'auto', auditMode: 'all' }
+    const api2 = createApi({
+      vaultDir: () => root2,
+      sessionToken: 'test-token',
+      getSettings: () => ({ ...st2 }),
+      getLlm: () => null,
+      configKeys: [],
+    })
+    const p2 = await callApi(api2, '/persona')
+    autoOk = p2.code === 200 && p2.body?.ok === true
+      && String(p2.body?.current?.content || '').includes('# 用户画像')
+      && !String(p2.body?.current?.content || '').includes('# User Profile')
+
+    const pt2 = await callApi(api2, '/patrol', { method: 'POST', body: {} })
+    patrolZhOk = pt2.code === 200 && pt2.body?.ok === true
+      && String(pt2.body?.summary || '').startsWith('久未命中')
+
+    st2.uiLang = 'zh-CN'
+    const s2 = await callApi(api2, '/persona/synthesize', { method: 'POST', body: {} })
+    const p2b = await callApi(api2, '/persona')
+    synthZhOk = s2.code === 200 && s2.body?.ok === true && s2.body?.mode === 'fallback'
+      && String(s2.body?.content || '').includes('# 用户画像')
+      && !String(s2.body?.content || '').includes('# User Profile')
+      && String(p2b.body?.current?.content || '').includes('# 用户画像')
+
+    Object.assign(diag, { enOk, synthOk, patrolEnOk, autoOk, patrolZhOk, synthZhOk })
+  } finally {
+    for (const r of roots) { try { closeDb(r) } catch {} }
+    try { closeAllDb() } catch {}
+    for (const r of roots) { try { rmSync(r, { recursive: true, force: true }) } catch {} }
+  }
+
+  check('T6.3 后端 API 手动路径：/persona、/persona/synthesize 与 /patrol 跟随 uiLang（en 输出英文并保留原中文标题，auto/zh-CN 回退中文）',
+    enOk && synthOk && patrolEnOk && autoOk && patrolZhOk && synthZhOk,
+    JSON.stringify(diag))
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

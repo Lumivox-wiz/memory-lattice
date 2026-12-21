@@ -48,6 +48,8 @@ import { getEmbeddingIndexStats } from './lib/embed-index.js'
 // 之后只替换 holder.handler。
 const apiRoutes = new WeakMap()
 
+const contentLangOf = (settings) => (String(settings?.uiLang || '').toLowerCase().startsWith('en') ? 'en' : 'zh-CN')
+
 export const name = 'memory-lattice'
 // 'tools' 必须进 inject（0.2.17 / DSH 0.3 适配，issue #2）：0.3 的工具服务
 // 不再保证在插件 apply 前就绪，靠 ctx.get('tools') 可选获取会拿到 undefined
@@ -359,6 +361,7 @@ export function apply(ctx, config) {
         captureMinChars: Number(cfg.captureMinChars) || 200,
         distillEnabled: cfg.distillEnabled === true,
         dedupThreshold: Number(cfg.dedupThreshold) || 0.85,
+        lang: contentLangOf(cfg),
       })
       if (r.mode !== 'skipped') lastDayStamps.push(Date.now())
       log(sessionId, r.mode === 'distilled' ? 'created' : r.mode === 'raw' ? 'created-raw' : 'skip',
@@ -585,7 +588,7 @@ export function apply(ctx, config) {
     try { const rb = autoRecallBlock(cfg, sid); if (rb) blocks.push('', rb) } catch { /* 联想失败无妨 */ }
     if (cfg.personaEnabled !== false) {
       try {
-        const persona = currentPersona(root)
+        const persona = currentPersona(root, contentLangOf(cfg))
         if (persona?.content) blocks.push('', '—— 用户画像（随你的记忆自动演化，供个性化参考）——', maskSensitive(compactPersona(persona.content, Number(cfg.personaInjectChars) || 900)))
       } catch { /* 画像读取失败不影响主提示 */ }
     }
@@ -661,7 +664,7 @@ export function apply(ctx, config) {
           const llm = ctx.get('llm')
           const routes = llm ? await routeCandidates(llm, { provider: cfg.captureProvider, model: cfg.captureModel || '' }).catch(() => []) : []
           if (llm && routes[0]) {
-            const alts = await expandQuery(llm, routes[0], query).catch(() => [])
+            const alts = await expandQuery(llm, routes[0], query, { lang: contentLangOf(cfg) }).catch(() => [])
             if (alts.length) {
               const lists = await Promise.all(alts.map((q) => scan(q)))
               const merged = mergeHits(hits, lists)
@@ -936,7 +939,7 @@ export function apply(ctx, config) {
         const cfg = cfgNow()
         const lastPatrolDay = latestPatrol(vaultDir())?.day || ''
         if (!isPatrolDue({ now, cfg, lastPatrolDay })) return
-        const r = runPatrol(vaultDir())
+        const r = runPatrol(vaultDir(), { lang: contentLangOf(cfg) })
         if (r.ok) log('system', 'patrol', '夜巡报告已生成：' + r.summary)
         // 矛盾自动裁决（默认关）：只在用户显式开启时执行，且只让「明显过时」的一方沉睡
         if (cfg.conflictAutoResolve === true) {
@@ -969,7 +972,7 @@ export function apply(ctx, config) {
           if (client && routes[0]) { llm = client; route = routes[0] }
           else log('system', 'warn', '人格：已开启 LLM 合成但拿不到该 Provider 的模型，本次用本地兜底')
         }
-        const r = await synthesizePersona(vaultDir(), llm, route, { trigger: 'scheduled' })
+        const r = await synthesizePersona(vaultDir(), llm, route, { trigger: 'scheduled', lang: contentLangOf(cfg) })
         if (r.ok) log('system', 'persona', `画像 v${r.id} 已合成（${r.mode}，素材 ${r.memoryCount} 条）`)
         touchPrompt()
       } catch (e) { log('system', 'warn', '人格合成失败：' + String(e?.message || e)) }

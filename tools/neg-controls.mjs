@@ -342,6 +342,12 @@ const cases = [
   { name: '批量批准不过滤 pending（已删除/非待审也被提交）', file: 'src/client.jsx', from: "const ids = reviewItems.filter((m) => m.status === 'pending' && reviewSelected.includes(m.id)).map((m) => m.id)", to: "const ids = reviewItems.filter((m) => reviewSelected.includes(m.id)).map((m) => m.id)", expect: 'T2.3 审核批量：勾选/确认/逐条提交/失败保留选中静态守卫与状态机不绕过' },
   // T2.3 审核摘要/疑似重复/快捷键（1 条新增守卫配一条负向控制）
   { name: '快捷键不再忽略输入控件（输入时触发批量）', file: 'src/client.jsx', from: "if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return", to: 'if (false) return', expect: 'T2.3 审核摘要/疑似重复/快捷键守卫：来源与同名重复统计、摘要/批量/结果 JSX、键盘 effect、样式与 i18n 完整且审核 JSX 无硬编码中文' },
+  // T6.3 后端内容语言（1 条新增守卫配一条负向控制）
+  { name: '夜巡模板忽略语言参数', file: 'lib/patrol.js', from: 'const tpl = patrolTemplate(lang)', to: "const tpl = patrolTemplate('zh-CN')", expect: 'T6.3 后端内容语言（persona/patrol 双语模板与运行时）：英文模板/运行时输出英文且保留原中文标题，默认与 zh-CN 保持中文，夜巡报告与摘要随语言切换' },
+  // T6.3 后端生成 prompt 语言指令与调用方传参（1 条新增守卫配一条负向控制）
+  { name: '蒸馏提示词忽略语言选择', file: 'lib/capture.js', from: 'system: isEnglish(lang) ? DISTILL_SYSTEM_EN : DISTILL_SYSTEM_ZH,', to: 'system: DISTILL_SYSTEM_ZH,', expect: 'T6.3 后端生成 prompt 语言指令与调用方传参：蒸馏/语义扩写/画像/夜巡按 lang 切换双语提示且默认中文，调用方按 uiLang 传 lang，无新增语言配置与 fetch 出站' },
+  // T6.3 后端 API 手动路径跟随 uiLang（1 条新增守卫配一条负向控制）
+  { name: '人格接口忽略 uiLang 传参', file: 'lib/api.js', from: 'const cur = currentPersona(root, contentLangOf(getSettings()))', to: 'const cur = currentPersona(root)', expect: 'T6.3 后端 API 手动路径：/persona、/persona/synthesize 与 /patrol 跟随 uiLang（en 输出英文并保留原中文标题，auto/zh-CN 回退中文）' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----
