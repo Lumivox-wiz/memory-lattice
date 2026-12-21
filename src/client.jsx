@@ -536,6 +536,7 @@ const CSS = `
 .ml-import-row input[type="password"], .ml-import-row input[type="text"], .ml-import-row input:not([type]) {
   flex: 1 1 160px; min-width: 0; }
 .ml-import-file { display: block; margin: 0 0 4px; color: var(--ml-text-2); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.ml-import-sync-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font-size: 11.5px; line-height: 1.5; color: var(--ml-text-2); overflow-wrap: anywhere; }
 .ml-q-tag-form { display: flex; gap: 6px; align-items: center; margin: 0; }
 .ml-q-tag-form .ml-q-tag { width: 118px; }
 .ml-import-preview { border: 1px dashed var(--ml-border-strong); border-radius: var(--ml-radius-md);
@@ -3134,8 +3135,18 @@ function ImportPanel({ onDone }) {
   const [src, setSrc] = useState({ kind: 'local', name: '' })
   const [dirFiles, setDirFiles] = useState([])
   const [dirPath, setDirPath] = useState('')
+  const [dirInfo, setDirInfo] = useState(null)
+  const [dirTotal, setDirTotal] = useState(0)
+  const [dirTruncated, setDirTruncated] = useState(false)
   const showMsg = (text, isErr = true) => { setMsg(text); setMsgErr(isErr) }
   const locErr = (raw) => localizeServerError(raw || '', lang) || t('error.unknown')
+  const syncDirErrText = (code) => {
+    if (code === 'backup-dir-outside-vault') return t('backup.dirErr.outsideVault')
+    if (code === 'backup-dir-is-vault') return t('backup.dirErr.isVault')
+    if (code === 'backup-dir-missing') return t('backup.dirErr.missing')
+    if (code === 'backup-dir-not-directory') return t('backup.dirErr.notDirectory')
+    return t('backup.dirErr.unknown', { error: code || t('common.unknownReason') })
+  }
 
   const pick = async (file) => {
     if (!file) return
@@ -3151,16 +3162,25 @@ function ImportPanel({ onDone }) {
   }
   // 跨机同步入口：从备份目录里挑一份自家备份文件（目录通常指到同步盘）
   const loadDir = async () => {
-    const r = await api('/backup')
-    if (!r.ok) { showMsg(t('import.dirReadFailed', { error: localizeServerError(r.error || '', lang) })); return }
-    setDirFiles(r.files || []); setDirPath(r.dir || '')
-    if (!r.files?.length) showMsg(t('import.dirEmpty'))
+    const r = await api('/sync/files')
+    if (!r.ok) {
+      setDirFiles([]); setDirInfo(r.dirInfo || null); setDirPath(r.dirInfo?.dir || '')
+      setDirTotal(0); setDirTruncated(false)
+      showMsg(t('import.syncDirFailed', { error: syncDirErrText(r.error) }))
+      return
+    }
+    setDirInfo(r.dirInfo || null)
+    setDirFiles(Array.isArray(r.files) ? r.files : [])
+    setDirPath(r.dirInfo?.dir || '')
+    setDirTotal(Number(r.total) || 0)
+    setDirTruncated(r.truncated === true)
+    if (!(Array.isArray(r.files) && r.files.length)) showMsg(t('import.dirEmpty'))
   }
   const pickDir = async (name) => {
     if (!name) return
     setBusy(true); setMsg(''); setMsgErr(false); setPreview(null); setPayload(''); setFileName('')
     setSrc({ kind: 'dir', name })
-    const r = await api('/import/preview', { method: 'POST', body: { file: name, mode, passphrase: pass } })
+    const r = await api('/sync/preview', { method: 'POST', body: { file: name, mode, passphrase: pass } })
     if (r.ok) setPreview(r)
     else showMsg(t('import.parseFailed', { error: locErr(r.error) }))
     setBusy(false)
@@ -3176,7 +3196,9 @@ function ImportPanel({ onDone }) {
   const rePreview = async (nextMode) => {
     setMode(nextMode); setPreview(null)
     if (!payload && src.kind !== 'dir') return
-    const r = await api('/import/preview', { method: 'POST', body: reqBody({ mode: nextMode, passphrase: pass }) })
+    const r = src.kind === 'dir'
+      ? await api('/sync/preview', { method: 'POST', body: { file: src.name, mode: nextMode, passphrase: pass } })
+      : await api('/import/preview', { method: 'POST', body: reqBody({ mode: nextMode, passphrase: pass }) })
     if (r.ok) setPreview(r); else showMsg(t('import.parseFailed', { error: localizeServerError(r.error || '', lang) }))
   }
   const run = async () => {
@@ -3210,10 +3232,24 @@ function ImportPanel({ onDone }) {
         )}
         {dirPath && <span className="ml-dim" title={t('import.dirLabel', { path: dirPath })}>{t('import.dirLabel', { path: dirPath })}</span>}
       </div>
+      {dirInfo && (!dirInfo.ok || dirInfo.fallback) && !msg && (
+        <div className="ml-import-sync-meta">
+          <span className="ml-note-err" role="alert">{t('import.syncDirFailed', { error: syncDirErrText(dirInfo.error) })}</span>
+        </div>
+      )}
+      {dirTruncated && dirTotal > dirFiles.length && (
+        <small>{t('import.syncTruncated', { total: formatNumber(dirTotal, lang) })}</small>
+      )}
       {pickedDirFile && (
-        <small className="ml-import-file" title={pickedDirFile.name}>
-          {pickedDirFile.name} · {new Date(pickedDirFile.mtime).toLocaleString(intlLocale(lang))} · {formatNumber(Math.round(pickedDirFile.size / 1024), lang)}KB
-        </small>
+        <div className="ml-import-sync-meta" title={pickedDirFile.name}>
+          <span>{pickedDirFile.name}</span>
+          <span>{new Date(pickedDirFile.mtime).toLocaleString(intlLocale(lang))}</span>
+          <span>{formatNumber(Math.round(pickedDirFile.size / 1024), lang)}KB</span>
+          <span>{pickedDirFile.encrypted ? t('import.syncEncrypted') : t('import.syncPlain')}</span>
+          {pickedDirFile.format ? <span>{pickedDirFile.format}</span> : null}
+          {fmtStamp(pickedDirFile.exportedAt, lang) ? <span>{fmtStamp(pickedDirFile.exportedAt, lang)}</span> : null}
+          {pickedDirFile.readable === false && <span className="ml-note-err" role="alert">{t('import.syncUnreadable')}</span>}
+        </div>
       )}
       <div className="ml-import-row">
         <input type="password" placeholder={t('import.passPlaceholder')} value={pass} autoComplete="off"
@@ -3227,6 +3263,9 @@ function ImportPanel({ onDone }) {
           <option value="replace">{t('import.modeReplace')}</option>
         </select>
       </div>
+      {src.kind === 'dir' && preview && (
+        <small>{t('import.syncPreviewNote')}</small>
+      )}
       {preview && (
         <div className="ml-import-preview">
           <div>{t('import.previewSummary', { total: formatNumber(preview.total, lang), create: formatNumber(preview.create, lang), skip: formatNumber(preview.skip, lang), merge: formatNumber(preview.merge, lang) })}

@@ -320,6 +320,12 @@ const cases = [
   { name: '备份文件名正则丢掉自家前缀（外部目录其他 json 也会被认作备份）', file: 'lib/backup.js', from: "export const BACKUP_FILE_RE = new RegExp('^' + BACKUP_PREFIX", to: "export const BACKUP_FILE_RE = new RegExp('^.*'", expect: 'T3.1a 外部目录清理安全' },
   // T3.1b 外部备份目录 UI 守卫（1 条新增守卫配一条负向控制）
   { name: '备份解析目录英文占位符改名（与中文不一致）', file: 'src/i18n.js', from: "    'backup.resolvedDir': 'Resolved folder: {dir}',", to: "    'backup.resolvedDir': 'Resolved folder: {path}',", expect: 'T3.1b 备份面板目录信息：解析目录/内外标签/可写状态/回退告警与错误映射齐全，i18n 与配置提示完整且无硬编码中文' },
+  // T3.2a1c 同步发现/预览后端守卫（3 条新增守卫各配一条负向控制）
+  { name: '同步发现坏 JSON 分支被跳过（错误码退化成 read-failed）', file: 'lib/sync.js', from: '      if (e instanceof SyntaxError) {', to: '      if (false) {', expect: 'T3.2a1c 同步发现：只列自家备份并带只读元数据、按时间倒序/截断/越界拒绝且不改文件与库' },
+  { name: '同步预览缺文件名校验被跳过（错误提示退化成文件名不合法）', file: 'lib/api.js', from: "        if (!file) return json(res, 400, { ok: false, error: '缺少备份文件名' })", to: "        if (false) return json(res, 400, { ok: false, error: '缺少备份文件名' })", expect: 'T3.2a1c 同步 API：/sync/files 与 /sync/preview 需令牌、只认自家文件名、忽略客户端目录且非法目录回落只读' },
+  { name: '同步预览改导入 applyImport（只读预览不再使用 previewImport）', file: 'lib/sync.js', from: 'import { previewImport } from "./importer.js"', to: 'import { previewImport, applyImport } from "./importer.js"', expect: 'T3.2a1c 同步预览：真实明文/加密载荷摘要与预览一致、坏文件/缺口令安全失败且预览不写库' },
+  // T3.2a2 导入面板同步目录 UI 守卫（1 条新增守卫配一条负向控制）
+  { name: '导入面板目录发现退回 /backup（不再走 /sync/files 只读发现）', file: 'src/client.jsx', from: "    const r = await api('/sync/files')", to: "    const r = await api('/backup')", expect: 'T3.2a2 导入面板同步目录 UI：目录发现/预览走 /sync 只读接口，元数据/截断/只读提示与错误映射齐全，i18n 完整且无硬编码中文' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

@@ -2,7 +2,7 @@
 // 覆盖：艾宾浩斯数学 / 存储与审核状态机 / STM 生命周期 / 捕获链路 / 人格 / 宿主契约（假 ctx 全流程）
 // 跑法：node tools/smoke.mjs   —— 任何一条 FAIL 都 exit 1
 
-import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, readdirSync, utimesSync, copyFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, readdirSync, statSync, utimesSync, copyFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +16,7 @@ import * as vectors from '../lib/vectors.js'
 import * as importer from '../lib/importer.js'
 import { createApi } from '../lib/api.js'
 import * as backup from '../lib/backup.js'
+import { listSyncFiles, previewSyncFile } from '../lib/sync.js'
 import * as retention from '../lib/retention.js'
 import { redactSensitive } from '../lib/safety.js'
 import * as embeddings from '../lib/embeddings.js'
@@ -5270,6 +5271,377 @@ console.log('\n[40] T3.1b backup dir UI guards')
       dirKeysOk, dirPlaceholdersOk, dirEnTextOk, dirZhTextOk, dirInSource, dirHintOk,
       dirUiLen: dirUi.length, mapLen: mapSrc.length, cssLen: dirCss.length,
       badVars: dirCssVars.filter((v) => !v.startsWith('--ml-')),
+    }))
+}
+
+// ============ 41. T3.2a1c 同步发现/预览后端守卫 ============
+console.log('\n[41] T3.2a1c sync discovery/preview backend guards')
+{
+  const roots = []
+  const mkRoot = (tag) => {
+    const r = mkdtempSync(path.join(tmpdir(), `memory-lattice-t32a1c-${tag}-`))
+    roots.push(r)
+    return r
+  }
+  const countRows = (r) => getDb(r).prepare('SELECT (SELECT COUNT(*) FROM memories) AS memories, (SELECT COUNT(*) FROM persona_snapshots) AS persona_snapshots, (SELECT COUNT(*) FROM working) AS working').get()
+  const snapFiles = (dir) => {
+    const out = {}
+    for (const n of readdirSync(dir).sort()) out[n] = readFileSync(path.join(dir, n), 'utf8')
+    return out
+  }
+  try {
+    // ---------- ① 发现只读：只列自家 .json、元数据/排序/截断/越界拒绝，文件与库不变 ----------
+    const g1Root = mkRoot('g1')
+    store.writeMemory(g1Root, { layer: 'ltm', kind: 'knowledge', title: '同步发现守卫', body: '只读扫描不应改库', status: 'active' })
+    const g1Initial = listSyncFiles(g1Root, '')
+    const g1Dir = path.join(g1Root, 'backups')
+    mkdirSync(g1Dir, { recursive: true })
+    const g1PlainName = 'memory-lattice-backup-20260101-000000-000.json'
+    const g1EncName = 'memory-lattice-backup-20260102-000000-000.json'
+    const g1BadName = 'memory-lattice-backup-20260103-000000-000.json'
+    const g1ExportedAt = '2026-01-01T00:00:00.000Z'
+    const g1PlainContent = JSON.stringify({ format: backup.BACKUP_FORMAT, exportedAt: g1ExportedAt, memories: [] })
+    const g1EncContent = JSON.stringify({
+      format: backup.BACKUP_FORMAT,
+      encrypted: { alg: 'aes-256-gcm', kdf: 'scrypt', n: 16, r: 8, p: 1, salt: 'c2FsdA==', iv: 'aXY=', tag: 'dGFn' },
+      data: 'ZGF0YQ==',
+    })
+    const g1BadContent = '{ not-json'
+    writeFileSync(path.join(g1Dir, g1PlainName), g1PlainContent)
+    writeFileSync(path.join(g1Dir, g1EncName), g1EncContent)
+    writeFileSync(path.join(g1Dir, g1BadName), g1BadContent)
+    const g1TPlain = new Date('2026-01-01T00:00:03.000Z')
+    const g1TBad = new Date('2026-01-01T00:00:02.000Z')
+    const g1TEnc = new Date('2026-01-01T00:00:01.000Z')
+    utimesSync(path.join(g1Dir, g1PlainName), g1TPlain, g1TPlain)
+    utimesSync(path.join(g1Dir, g1BadName), g1TBad, g1TBad)
+    utimesSync(path.join(g1Dir, g1EncName), g1TEnc, g1TEnc)
+    const g1Foreign = ['memory-lattice.db', 'memory-lattice.db-wal', 'memory-lattice.db-shm', 'memory-lattice-notes.json', 'other.json', 'memory-lattice-backup-x.txt']
+    g1Foreign.forEach((n, i) => {
+      const p = path.join(g1Dir, n)
+      writeFileSync(p, `foreign-${n}-${i}`)
+      const t = new Date(Date.parse('2025-12-31T00:00:00.000Z') + i * 1000)
+      utimesSync(p, t, t)
+    })
+    const g1RowsBefore = countRows(g1Root)
+    const g1RootBefore = readdirSync(g1Root).sort()
+    const g1FilesBefore = snapFiles(g1Dir)
+    const g1List = listSyncFiles(g1Root, '')
+    const g1Limit = listSyncFiles(g1Root, '', { limit: 2 })
+    const g1Outside = listSyncFiles(g1Root, '../evil')
+    const g1RowsAfter = countRows(g1Root)
+    const g1RootAfter = readdirSync(g1Root).sort()
+    const g1FilesAfter = snapFiles(g1Dir)
+    const g1Entries = Array.isArray(g1List.files) ? g1List.files : []
+    const g1ByName = Object.fromEntries(g1Entries.map((f) => [f.name, f]))
+    const g1StatPlain = statSync(path.join(g1Dir, g1PlainName))
+    const g1StatEnc = statSync(path.join(g1Dir, g1EncName))
+    const g1StatBad = statSync(path.join(g1Dir, g1BadName))
+    const g1Meta = (entry, st, expected) => !!entry
+      && entry.size === st.size && Math.abs(entry.mtime - st.mtimeMs) <= 2
+      && Object.keys(expected).every((k) => entry[k] === expected[k])
+    check('T3.2a1c 同步发现：只列自家备份并带只读元数据、按时间倒序/截断/越界拒绝且不改文件与库',
+      g1Initial.ok === true && eq(g1Initial.files, []) && g1Initial.total === 0 && g1Initial.truncated === false
+      && g1List.ok === true
+      && eq(g1Entries.map((f) => f.name), [g1PlainName, g1BadName, g1EncName])
+      && g1List.total === 3 && g1List.truncated === false
+      && g1Entries.every((f) => !g1Foreign.includes(f.name))
+      && g1Meta(g1ByName[g1PlainName], g1StatPlain, { encrypted: false, format: backup.BACKUP_FORMAT, exportedAt: g1ExportedAt, readable: true })
+      && g1Meta(g1ByName[g1EncName], g1StatEnc, { encrypted: true, format: backup.BACKUP_FORMAT, exportedAt: '', readable: true })
+      && g1Meta(g1ByName[g1BadName], g1StatBad, { encrypted: false, format: '', exportedAt: '', readable: false, error: 'invalid-backup-json' })
+      && g1Limit.ok === true && g1Limit.files.length === 2 && g1Limit.total === 3 && g1Limit.truncated === true
+      && eq(g1Limit.files.map((f) => f.name), [g1PlainName, g1BadName])
+      && g1Outside.ok === false && g1Outside.error === 'backup-dir-outside-vault' && eq(g1Outside.files, [])
+      && eq(g1RowsBefore, g1RowsAfter) && eq(g1RootBefore, g1RootAfter) && eq(g1FilesBefore, g1FilesAfter),
+      JSON.stringify({
+        initial: g1Initial.ok, names: g1Entries.map((f) => f.name), total: g1List.total,
+        limit: { n: g1Limit.files?.length, total: g1Limit.total, truncated: g1Limit.truncated },
+        outside: { ok: g1Outside.ok, error: g1Outside.error, files: g1Outside.files },
+        rowsBefore: g1RowsBefore, rowsAfter: g1RowsAfter,
+        filesSame: eq(g1FilesBefore, g1FilesAfter), rootSame: eq(g1RootBefore, g1RootAfter),
+      }))
+
+    // ---------- ② API 鉴权与路径安全：令牌/文件名/服务端目录/非法目录只读 ----------
+    const g2Root = mkRoot('g2')
+    store.writeMemory(g2Root, { layer: 'ltm', kind: 'knowledge', title: '同步 API 守卫', body: 'API 路由测试基线', status: 'active' })
+    const g2Dir = path.join(g2Root, 'backups')
+    mkdirSync(g2Dir, { recursive: true })
+    const g2Payload = (title) => JSON.stringify({
+      format: backup.BACKUP_FORMAT,
+      exportedAt: '2026-02-01T00:00:00.000Z',
+      memories: [{
+        title, body: `${title}的正文`, layer: 'ltm', kind: 'knowledge', status: 'active',
+        created_at: '2026-02-01T00:00:00.000Z', updated_at: '2026-02-01T00:00:00.000Z',
+      }],
+    })
+    const g2OwnName = 'memory-lattice-backup-api-own.json'
+    writeFileSync(path.join(g2Dir, g2OwnName), g2Payload('同步 API 自家'))
+    const g2Foreign = ['memory-lattice.db', 'memory-lattice.db-wal', 'memory-lattice.db-shm', 'memory-lattice-notes.json', 'other.json', 'memory-lattice-backup-x.txt']
+    for (const n of g2Foreign) writeFileSync(path.join(g2Dir, n), g2Payload(`外部文件-${n}`))
+    const g2Settings = { backupDir: '' }
+    const g2Api = createApi({
+      vaultDir: () => g2Root,
+      sessionToken: 'test-token',
+      getSettings: () => g2Settings,
+      configKeys: ['backupDir'],
+      applySettings: async () => {},
+    })
+    const g2NoTokenHeaders = { host: '127.0.0.1:3123', origin: 'http://127.0.0.1:3123', 'sec-fetch-site': 'same-origin' }
+    const g2GetNoToken = await callApi(g2Api, '/sync/files', { headers: g2NoTokenHeaders })
+    const g2Get = await callApi(g2Api, '/sync/files')
+    const g2PreviewNoToken = await callApi(g2Api, '/sync/preview', { method: 'POST', body: { file: g2OwnName }, headers: g2NoTokenHeaders })
+    const g2Missing = await callApi(g2Api, '/sync/preview', { method: 'POST', body: { mode: 'skip' } })
+    const g2Forbidden = []
+    for (const file of ['../memory-lattice.db', 'other.json', 'memory-lattice-backup-x.txt']) {
+      g2Forbidden.push(await callApi(g2Api, '/sync/preview', { method: 'POST', body: { file, mode: 'skip' } }))
+    }
+    const g2ExtDir = mkRoot('g2ext')
+    const g2ExtName = 'memory-lattice-backup-ext-own.json'
+    writeFileSync(path.join(g2ExtDir, g2ExtName), g2Payload('外部同步目录自家'))
+    g2Settings.backupDir = g2ExtDir
+    const g2ExtFiles = await callApi(g2Api, '/sync/files')
+    const g2ExtPreview = await callApi(g2Api, '/sync/preview', {
+      method: 'POST', body: { file: g2ExtName, mode: 'skip', dir: g2Dir, backupDir: g2Dir, path: g2Dir },
+    })
+    const g2ClientDirMiss = await callApi(g2Api, '/sync/preview', {
+      method: 'POST', body: { file: g2OwnName, mode: 'skip', dir: g2ExtDir, path: g2ExtDir },
+    })
+    g2Settings.backupDir = '../evil'
+    const g2InvalidDir = await callApi(g2Api, '/sync/files')
+    const g2Di = g2Get.body?.dirInfo || {}
+    check('T3.2a1c 同步 API：/sync/files 与 /sync/preview 需令牌、只认自家文件名、忽略客户端目录且非法目录回落只读',
+      g2GetNoToken.code === 401 && g2PreviewNoToken.code === 401
+      && g2Get.code === 200 && g2Get.body?.ok === true
+      && Array.isArray(g2Get.body?.files) && g2Get.body.files.some((f) => f.name === g2OwnName)
+      && g2Get.body.files.every((f) => !g2Foreign.includes(f.name))
+      && g2Get.body.total === 1
+      && g2Di.ok === true && path.resolve(g2Di.dir) === path.resolve(g2Dir)
+      && g2Missing.code === 400 && g2Missing.body?.ok === false && g2Missing.body?.error === '缺少备份文件名'
+      && g2Forbidden.every((r) => r.code === 400 && r.body?.ok === false && /备份文件名不合法/.test(String(r.body?.error || '')))
+      && g2ExtFiles.code === 200 && g2ExtFiles.body?.ok === true
+      && path.resolve(g2ExtFiles.body?.dirInfo?.dir || '') === path.resolve(g2ExtDir)
+      && Array.isArray(g2ExtFiles.body?.files)
+      && g2ExtFiles.body.files.some((f) => f.name === g2ExtName)
+      && !g2ExtFiles.body.files.some((f) => f.name === g2OwnName)
+      && g2ExtPreview.code === 200 && g2ExtPreview.body?.ok === true && g2ExtPreview.body?.file === g2ExtName && g2ExtPreview.body?.total >= 1
+      && g2ClientDirMiss.code === 400 && g2ClientDirMiss.body?.ok === false
+      && g2InvalidDir.code === 200 && g2InvalidDir.body?.ok === false
+      && g2InvalidDir.body?.error === 'backup-dir-outside-vault' && eq(g2InvalidDir.body?.files, []),
+      JSON.stringify({
+        getNoToken: g2GetNoToken.code, previewNoToken: g2PreviewNoToken.code,
+        get: { code: g2Get.code, ok: g2Get.body?.ok, total: g2Get.body?.total, dirInfo: g2Di },
+        missing: { code: g2Missing.code, error: g2Missing.body?.error },
+        forbidden: g2Forbidden.map((r) => ({ code: r.code, error: r.body?.error })),
+        extFiles: { code: g2ExtFiles.code, names: g2ExtFiles.body?.files?.map((f) => f.name), dir: g2ExtFiles.body?.dirInfo?.dir },
+        extPreview: { code: g2ExtPreview.code, ok: g2ExtPreview.body?.ok, file: g2ExtPreview.body?.file },
+        clientDirMiss: g2ClientDirMiss.code,
+        invalidDir: { code: g2InvalidDir.code, ok: g2InvalidDir.body?.ok, error: g2InvalidDir.body?.error, files: g2InvalidDir.body?.files },
+      }))
+
+    // ---------- ③ 预览摘要与不写库：明文/加密载荷、口令失败安全、坏文件、源码不含 applyImport ----------
+    const g3Root = mkRoot('g3')
+    store.writeMemory(g3Root, { layer: 'ltm', kind: 'knowledge', title: '同步预览守卫条目', body: '预览不应写入记忆库', status: 'active' })
+    const g3Dir = path.join(g3Root, 'backups')
+    mkdirSync(g3Dir, { recursive: true })
+    const g3Built = backup.buildPayload(g3Root)
+    const g3Pass = 'sync-preview-pass-123'
+    const g3PlainText = JSON.stringify(g3Built.payload, null, 2)
+    const g3EncText = backup.encryptPayload(g3Built.payload, g3Pass)
+    const g3PlainName = 'memory-lattice-backup-preview-plain.json'
+    const g3EncName = 'memory-lattice-backup-preview-enc.json'
+    const g3BadName = 'memory-lattice-backup-preview-bad.json'
+    writeFileSync(path.join(g3Dir, g3PlainName), g3PlainText)
+    writeFileSync(path.join(g3Dir, g3EncName), g3EncText)
+    writeFileSync(path.join(g3Dir, g3BadName), '{ broken json')
+    const g3Api = createApi({
+      vaultDir: () => g3Root,
+      sessionToken: 'test-token',
+      getSettings: () => ({ backupDir: '' }),
+      configKeys: ['backupDir'],
+      applySettings: async () => {},
+    })
+    const g3RowsBefore = countRows(g3Root)
+    const g3FilesBefore = snapFiles(g3Dir)
+    const g3ExpPlain = importer.previewImport(g3Root, g3PlainText, { mode: 'skip' })
+    const g3PvPlain = previewSyncFile(g3Root, '', g3PlainName, { mode: 'skip' })
+    const g3ApiPlain = await callApi(g3Api, '/sync/preview', { method: 'POST', body: { file: g3PlainName, mode: 'skip' } })
+    const g3ExpEnc = importer.previewImport(g3Root, g3EncText, { mode: 'skip', passphrase: g3Pass })
+    const g3PvEnc = previewSyncFile(g3Root, '', g3EncName, { mode: 'skip', passphrase: g3Pass })
+    const g3ApiEncOk = await callApi(g3Api, '/sync/preview', { method: 'POST', body: { file: g3EncName, mode: 'skip', passphrase: g3Pass } })
+    const g3PvEncMiss = previewSyncFile(g3Root, '', g3EncName, { mode: 'skip' })
+    const g3PvEncWrong = previewSyncFile(g3Root, '', g3EncName, { mode: 'skip', passphrase: 'wrong-pass-999' })
+    const g3ApiEncMiss = await callApi(g3Api, '/sync/preview', { method: 'POST', body: { file: g3EncName, mode: 'skip' } })
+    const g3ApiEncWrong = await callApi(g3Api, '/sync/preview', { method: 'POST', body: { file: g3EncName, mode: 'skip', passphrase: 'wrong-pass-999' } })
+    const g3PvBad = previewSyncFile(g3Root, '', g3BadName, { mode: 'skip' })
+    const g3ApiBad = await callApi(g3Api, '/sync/preview', { method: 'POST', body: { file: g3BadName, mode: 'skip' } })
+    const g3RowsAfter = countRows(g3Root)
+    const g3FilesAfter = snapFiles(g3Dir)
+    const g3SyncSrc = readFileSync(new URL('../lib/sync.js', import.meta.url), 'utf8')
+    const g3SummaryKeys = ['total', 'create', 'update', 'skip', 'deleted', 'conflict']
+    const g3HasSummary = (o) => !!o && g3SummaryKeys.every((k) => typeof o[k] === 'number')
+    const g3SameSummary = (a, b) => g3HasSummary(a) && g3HasSummary(b) && g3SummaryKeys.every((k) => a[k] === b[k])
+    const g3EncRejected = (r) => (r.code === 200 || r.code === 400) && r.body?.ok === false
+      && typeof r.body?.error === 'string' && r.body.error.length > 0 && r.body?.file === g3EncName
+    check('T3.2a1c 同步预览：真实明文/加密载荷摘要与预览一致、坏文件/缺口令安全失败且预览不写库',
+      g3Built.payload.format === backup.BACKUP_FORMAT
+      && g3PvPlain.ok === true && g3PvPlain.file === g3PlainName && g3ExpPlain.ok === true && g3SameSummary(g3PvPlain, g3ExpPlain)
+      && g3ApiPlain.code === 200 && g3ApiPlain.body?.ok === true && g3ApiPlain.body?.file === g3PlainName && g3SameSummary(g3ApiPlain.body, g3ExpPlain)
+      && g3PvEnc.ok === true && g3PvEnc.file === g3EncName && g3PvEnc.encrypted === true && g3ExpEnc.ok === true && g3SameSummary(g3PvEnc, g3ExpEnc)
+      && g3ApiEncOk.code === 200 && g3ApiEncOk.body?.ok === true && g3ApiEncOk.body?.file === g3EncName
+      && g3ApiEncOk.body?.encrypted === true && g3SameSummary(g3ApiEncOk.body, g3ExpEnc)
+      && g3PvEncMiss.ok === false && /口令/.test(String(g3PvEncMiss.error || '')) && g3PvEncMiss.file === g3EncName
+      && g3PvEncWrong.ok === false && /解密失败|口令/.test(String(g3PvEncWrong.error || '')) && g3PvEncWrong.file === g3EncName
+      && g3EncRejected(g3ApiEncMiss) && g3EncRejected(g3ApiEncWrong)
+      && g3PvBad.ok === false && g3PvBad.file === g3BadName && /JSON/.test(String(g3PvBad.error || ''))
+      && (g3ApiBad.code === 200 || g3ApiBad.code === 400) && g3ApiBad.body?.ok === false
+      && typeof g3ApiBad.body?.error === 'string' && g3ApiBad.body.error.length > 0 && g3ApiBad.body?.file === g3BadName
+      && eq(g3RowsBefore, g3RowsAfter) && eq(g3FilesBefore, g3FilesAfter)
+      && !g3SyncSrc.includes('applyImport'),
+      JSON.stringify({
+        plain: { ok: g3PvPlain.ok, file: g3PvPlain.file, apiCode: g3ApiPlain.code, apiOk: g3ApiPlain.body?.ok, summary: g3ExpPlain },
+        encOk: { ok: g3PvEnc.ok, encrypted: g3PvEnc.encrypted, apiCode: g3ApiEncOk.code, apiOk: g3ApiEncOk.body?.ok },
+        encMiss: { ok: g3PvEncMiss.ok, error: g3PvEncMiss.error, file: g3PvEncMiss.file, apiCode: g3ApiEncMiss.code, apiBody: g3ApiEncMiss.body },
+        encWrong: { ok: g3PvEncWrong.ok, error: g3PvEncWrong.error, file: g3PvEncWrong.file, apiCode: g3ApiEncWrong.code, apiBody: g3ApiEncWrong.body },
+        bad: { ok: g3PvBad.ok, error: g3PvBad.error, apiCode: g3ApiBad.code, apiBody: g3ApiBad.body },
+        rowsBefore: g3RowsBefore, rowsAfter: g3RowsAfter,
+        filesSame: eq(g3FilesBefore, g3FilesAfter), hasApplyImportInSync: g3SyncSrc.includes('applyImport'),
+      }))
+  } finally {
+    for (const r of roots) {
+      try { closeDb(r) } catch {}
+      try { rmSync(r, { recursive: true, force: true }) } catch {}
+    }
+  }
+}
+
+// ============ 42. T3.2a2 导入面板同步目录 UI 守卫 ============
+console.log('\n[42] T3.2a2 import panel sync UI guards')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const i18nSrc = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8')
+  const zhDict = i18n.MESSAGES['zh-CN']
+  const enDict = i18n.MESSAGES.en
+  const placeholderSet = (s) => [...String(s ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+
+  const ipStart = clientSrc.indexOf('function ImportPanel({ onDone }) {')
+  const ipEnd = ipStart >= 0 ? clientSrc.indexOf('// ---------- 侧栏入口', ipStart) : -1
+  const ip = ipStart >= 0 && ipEnd > ipStart ? clientSrc.slice(ipStart, ipEnd) : ''
+  const sliceBetween = (start, end) => {
+    const a = ip.indexOf(start)
+    const b = a >= 0 ? ip.indexOf(end, a) : -1
+    return a >= 0 && b > a ? ip.slice(a, b) : ''
+  }
+  const loadDirBlock = sliceBetween('const loadDir = async () => {', '\n  const pickDir = async (name) => {')
+  const pickBlock = sliceBetween('const pick = async (file) => {', '\n  // 跨机同步入口')
+  const pickDirBlock = sliceBetween('const pickDir = async (name) => {', '\n  const reqBody =')
+  const reqBodyBlock = sliceBetween('const reqBody = (extra) =>', '\n  const shortName =')
+  const rePreviewBlock = sliceBetween('const rePreview = async (nextMode) => {', '\n  const run = async () => {')
+  const runBlock = sliceBetween('const run = async () => {', '\n  return (')
+  const jsxStart = ip.indexOf('\n  return (')
+  const jsx = jsxStart >= 0 ? ip.slice(jsxStart) : ''
+
+  const dirStateOk = ip.includes('const [dirInfo, setDirInfo] = useState(null)')
+    && ip.includes('const [dirTotal, setDirTotal] = useState(0)')
+    && ip.includes('const [dirTruncated, setDirTruncated] = useState(false)')
+  const loadDirOk = loadDirBlock.length > 0
+    && loadDirBlock.includes("const r = await api('/sync/files')")
+    && !loadDirBlock.includes('/backup')
+    && loadDirBlock.includes('setDirInfo(r.dirInfo || null)')
+    && loadDirBlock.includes('setDirTotal(Number(r.total) || 0)')
+    && loadDirBlock.includes('setDirTruncated(r.truncated === true)')
+    && !ip.includes("api('/backup')")
+
+  const mapStart = ip.indexOf('const syncDirErrText = (code) => {')
+  const mapEnd = mapStart >= 0 ? ip.indexOf('  const pick = async (file) => {', mapStart) : -1
+  const mapSrc = mapStart >= 0 && mapEnd > mapStart ? ip.slice(mapStart, mapEnd) : ''
+  const dirErrPairs = [
+    ['backup-dir-outside-vault', 'outsideVault'],
+    ['backup-dir-is-vault', 'isVault'],
+    ['backup-dir-missing', 'missing'],
+    ['backup-dir-not-directory', 'notDirectory'],
+  ]
+  const dirErrMapOk = mapSrc.length > 0
+    && dirErrPairs.every(([code, key]) => new RegExp(`code === '${code}'\\)\\s*return t\\('backup\\.dirErr\\.${key}'\\)`).test(mapSrc))
+    && /return t\('backup\.dirErr\.unknown', \{ error: code \|\| t\('common\.unknownReason'\) \}\)/.test(mapSrc)
+
+  const pickOk = pickBlock.length > 0
+    && pickBlock.includes("api('/import/preview', { method: 'POST', body: { payload: text, mode, passphrase: pass } })")
+    && !pickBlock.includes('/sync/')
+  const pickDirOk = pickDirBlock.length > 0
+    && pickDirBlock.includes("setSrc({ kind: 'dir', name })")
+    && pickDirBlock.includes("api('/sync/preview', { method: 'POST', body: { file: name, mode, passphrase: pass } })")
+    && !pickDirBlock.includes('/import')
+  const rePreviewOk = rePreviewBlock.length > 0
+    && rePreviewBlock.includes("src.kind === 'dir'")
+    && rePreviewBlock.includes("api('/sync/preview', { method: 'POST', body: { file: src.name, mode: nextMode, passphrase: pass } })")
+    && rePreviewBlock.includes("api('/import/preview', { method: 'POST', body: reqBody({ mode: nextMode, passphrase: pass }) })")
+  const reqBodyOk = reqBodyBlock.includes("src.kind === 'dir' ? { file: src.name, ...extra } : { payload, ...extra }")
+  const runOk = runBlock.length > 0
+    && runBlock.includes("api('/import', { method: 'POST', body: reqBody({ mode, confirm: confirmText, passphrase: pass }) })")
+    && !pickDirBlock.includes("api('/import',")
+    && !rePreviewBlock.includes("api('/import',")
+    && (ip.match(/api\('\/import',/g) || []).length === 1
+
+  const metaStart = jsx.indexOf('<div className="ml-import-sync-meta" title={pickedDirFile.name}>')
+  const metaEnd = metaStart >= 0 ? jsx.indexOf('</div>', metaStart) : -1
+  const metaUi = metaStart >= 0 && metaEnd > metaStart ? jsx.slice(metaStart, metaEnd) : ''
+  const metaUiOk = metaUi.length > 0
+    && metaUi.includes("pickedDirFile.encrypted ? t('import.syncEncrypted') : t('import.syncPlain')")
+    && metaUi.includes('pickedDirFile.format')
+    && metaUi.includes('fmtStamp(pickedDirFile.exportedAt, lang)')
+    && metaUi.includes('pickedDirFile.readable === false')
+    && metaUi.includes("t('import.syncUnreadable')")
+  const syncUiOk = metaUiOk
+    && jsx.includes('{pickedDirFile && (')
+    && /dirTruncated\s*&&\s*dirTotal\s*>\s*dirFiles\.length/.test(jsx)
+    && /t\('import\.syncTruncated',\s*\{\s*total:/.test(jsx)
+    && /src\.kind === 'dir' && preview/.test(jsx)
+    && jsx.includes("t('import.syncPreviewNote')")
+    && jsx.includes("t('import.syncDirFailed', { error: syncDirErrText(dirInfo.error) })")
+    && !/[\u4e00-\u9fff]/.test(jsx)
+
+  const cssStart = clientSrc.indexOf('.ml-import-sync-meta {')
+  const cssEnd = cssStart >= 0 ? clientSrc.indexOf('\n', cssStart) : -1
+  const cssLine = cssStart >= 0 && cssEnd > cssStart ? clientSrc.slice(cssStart, cssEnd) : ''
+  const cssVars = [...cssLine.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])
+  const cssOk = cssLine.length > 0
+    && cssLine.includes('display: flex')
+    && cssLine.includes('flex-wrap: wrap')
+    && cssLine.includes('min-width: 0')
+    && cssLine.includes('overflow-wrap: anywhere')
+    && cssVars.length > 0 && cssVars.every((v) => v.startsWith('--ml-'))
+    && !/#[0-9a-fA-F]{3,8}\b/.test(cssLine)
+    && !/\b(?:rgba?|hsla?)\s*\(/.test(cssLine)
+
+  const cfgSecCount = (clientSrc.match(/className="ml-cfg-sec"/g) || []).length
+
+  const syncKeys = [
+    'import.syncEncrypted', 'import.syncPlain', 'import.syncUnreadable',
+    'import.syncDirFailed', 'import.syncTruncated', 'import.syncPreviewNote',
+  ]
+  const syncKeySet = (dict) => Object.keys(dict).filter((k) => k.startsWith('import.sync')).sort()
+  const zhSyncKeys = syncKeySet(zhDict)
+  const enSyncKeys = syncKeySet(enDict)
+  const syncKeysOk = eq(zhSyncKeys, enSyncKeys) && eq(zhSyncKeys, [...syncKeys].sort())
+  const syncPlaceholdersOk = syncKeys.every((k) => placeholderSet(zhDict[k]) === placeholderSet(enDict[k]))
+    && placeholderSet(zhDict['import.syncDirFailed']) === 'error'
+    && placeholderSet(enDict['import.syncDirFailed']) === 'error'
+    && placeholderSet(zhDict['import.syncTruncated']) === 'total'
+    && placeholderSet(enDict['import.syncTruncated']) === 'total'
+  const syncEnTextOk = syncKeys.every((k) => typeof enDict[k] === 'string' && enDict[k].trim().length > 0 && !/[\u4e00-\u9fff]/.test(enDict[k]))
+  const syncZhTextOk = syncKeys.every((k) => typeof zhDict[k] === 'string' && zhDict[k].trim().length > 0)
+  const syncInSource = syncKeys.every((k) => (i18nSrc.match(new RegExp("'" + k.replace(/\./g, '\\.') + "':", 'g')) || []).length === 2)
+
+  check('T3.2a2 导入面板同步目录 UI：目录发现/预览走 /sync 只读接口，元数据/截断/只读提示与错误映射齐全，i18n 完整且无硬编码中文',
+    dirStateOk && loadDirOk && dirErrMapOk && pickOk && pickDirOk && rePreviewOk && reqBodyOk && runOk
+    && syncUiOk && cssOk && cfgSecCount === 5
+    && syncKeysOk && syncPlaceholdersOk && syncEnTextOk && syncZhTextOk && syncInSource,
+    JSON.stringify({
+      dirStateOk, loadDirOk, dirErrMapOk, pickOk, pickDirOk, rePreviewOk, reqBodyOk, runOk,
+      syncUiOk, metaUiOk, cssOk, cfgSecCount,
+      syncKeysOk, syncPlaceholdersOk, syncEnTextOk, syncZhTextOk, syncInSource,
+      ipLen: ip.length, loadDirLen: loadDirBlock.length, jsxLen: jsx.length, metaUiLen: metaUi.length, cssLen: cssLine.length,
+      zhSyncKeys, enSyncKeys,
     }))
 }
 
