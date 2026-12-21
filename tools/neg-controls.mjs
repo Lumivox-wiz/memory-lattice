@@ -293,6 +293,10 @@ const cases = [
   { name: '备份定时器改回空回调（不再复用 runBackupTick）', file: 'index.js', from: 'const backupTimer = setInterval(() => runBackupTick(), 10 * 60_000)', to: 'const backupTimer = setInterval(() => {}, 10 * 60_000)', expect: '调度接线：index.js 复用 scheduler' },
   { name: '人格上次合成时间退回裸 Date.parse（时区失真）', file: 'index.js', from: 'parseDbTime(row.created_at)', to: 'Date.parse(row.created_at)', expect: '人格调度：读取 persona_snapshots.created_at' },
   { name: '启动补跑定时器不被清理', file: 'index.js', from: 'clearTimeout(startupTimer)', to: 'void startupTimer', expect: '启动补跑：unref + 清理 + stopped' },
+  // T5.1 备份警告 / 恢复演练 / 失败安全（3 条新增守卫各配一条负向控制）
+  { name: '明文自动备份警告判定被写死为 false（警告块永不显示）', file: 'src/client.jsx', from: "  const autoPlainWarn = (auto && auto.enabled && auto.encrypt === false) || (cfg?.settings?.backupAuto === true && cfg?.settings?.backupEncrypt !== true)", to: '  const autoPlainWarn = false', expect: 'T5.1 备份警告：明文自动备份警告块、判定条件、i18n 占位符与加密引导齐全且无硬编码中文' },
+  { name: '导入把 STM 层级一律降回 LTM（恢复演练层级失真）', file: 'lib/importer.js', from: "    const layer = item.layer === 'stm' ? 'stm' : 'ltm'", to: "    const layer = 'ltm'", expect: 'T5.1 恢复演练：加密导出→新库预览导入→记忆与人格快照完整还原' },
+  { name: '解密失败不再报错而是忽略口令返回假载荷（失败安全被绕过）', file: 'lib/backup.js', from: "  } catch {\n    throw new Error('解密失败：口令错误或文件已损坏')\n  }", to: "  } catch {\n    return { format: BACKUP_FORMAT, memories: [{ title: '绕过口令', body: '绕过口令导入', layer: 'ltm', kind: 'knowledge', status: 'active', tags: [], strength: 1, ease: 2.5, interval_hours: 24, due_at: new Date().toISOString(), created_at: new Date().toISOString(), updated_at: new Date().toISOString() }], personaSnapshots: [] }\n  }", expect: 'T5.1 失败安全：错误/缺失口令导入被拒且不污染目标库，自动加密备份缺口令不落盘不推进水位' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

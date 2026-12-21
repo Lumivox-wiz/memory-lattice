@@ -479,6 +479,12 @@ const CSS = `
 .ml-dirty-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ml-warn); display: inline-block; }
 .ml-note-err { color: var(--ml-danger); font-size: 12px; }
 .ml-note-ok { color: var(--ml-ok); font-size: 12px; }
+.ml-backup-warning { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; margin: 6px 0;
+  padding: 8px 10px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--ml-danger);
+  background: var(--ml-danger-soft); border: 1px solid color-mix(in srgb, var(--ml-danger) 38%, var(--ml-border));
+  border-radius: var(--ml-radius-md); }
+.ml-backup-warning b { font-weight: 600; }
+.ml-backup-warning code { overflow-wrap: anywhere; word-break: break-word; }
 .ml-danger-zone { background: var(--ml-danger-soft); border: 1px solid color-mix(in srgb, var(--ml-danger) 30%, var(--ml-border));
   border-radius: var(--ml-radius-lg); padding: 12px 14px; }
 .ml-danger-zone .ml-sec-title { border-bottom-color: color-mix(in srgb, var(--ml-danger) 22%, var(--ml-border)); }
@@ -2651,6 +2657,7 @@ function BackupPanel({ cfg }) {
     setPass('')
   }
   const latestFile = files[0]
+  const autoPlainWarn = (auto && auto.enabled && auto.encrypt === false) || (cfg?.settings?.backupAuto === true && cfg?.settings?.backupEncrypt !== true)
   const kb = (bytes) => formatNumber(Math.max(1, Math.round(bytes / 1024)), lang)
   return (
     <div className="ml-field ml-import">
@@ -2691,6 +2698,12 @@ function BackupPanel({ cfg }) {
               : t('backup.autoStatusOff')}
             {auto.lastAt ? t('backup.autoLast', { time: fmtStamp(auto.lastAt, lang) || auto.lastAt.replace('T', ' ').slice(0, 19) }) : ''}
             <div>{t('backup.autoDir', { dir: auto.dir })}</div>
+          </div>
+        )}
+        {autoPlainWarn && (
+          <div className="ml-backup-warning" role="note">
+            <b>{t('backup.plainWarnTitle')}</b>
+            <span>{t('backup.plainWarnBodyBefore')}<code>MEMORY_LATTICE_BACKUP_PASSPHRASE</code>{t('backup.plainWarnBodyAfter')}</span>
           </div>
         )}
         {latestFile && (

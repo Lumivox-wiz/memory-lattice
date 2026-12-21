@@ -4495,6 +4495,126 @@ console.log('\n[34] T4.1b scheduler wiring & startup catch-up')
     }))
 }
 
+// ============ 35. T5.1 备份警告 / 恢复演练 / 失败安全 ============
+console.log('\n[35] T5.1 backup warning, restore drill & fail-safe')
+{
+  const clientSrc = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+  const i18nSrc = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8')
+  const warnKeys = ['backup.plainWarnTitle', 'backup.plainWarnBodyBefore', 'backup.plainWarnBodyAfter']
+  const zhDict = i18n.MESSAGES['zh-CN']
+  const enDict = i18n.MESSAGES.en
+  const placeholderSet = (s) => [...String(s ?? '').matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+  const warnCondLine = clientSrc.split('\n').find((l) => l.includes('const autoPlainWarn =')) || ''
+  const warnCondOk = ['auto.enabled', 'auto.encrypt === false', 'cfg?.settings?.backupAuto === true', 'cfg?.settings?.backupEncrypt !== true']
+    .every((s) => warnCondLine.includes(s))
+  const warnStart = clientSrc.indexOf('const autoPlainWarn =')
+  const warnEnd = warnStart >= 0 ? clientSrc.indexOf('{latestFile && (', warnStart) : -1
+  const warnBlock = warnStart >= 0 && warnEnd > warnStart ? clientSrc.slice(warnStart, warnEnd) : ''
+  const warnKeysPresent = warnKeys.every((k) => typeof zhDict[k] === 'string' && zhDict[k].trim().length > 0
+    && typeof enDict[k] === 'string' && enDict[k].trim().length > 0
+    && (i18nSrc.match(new RegExp("'" + k.replace(/\./g, '\\.') + "':", 'g')) || []).length === 2)
+  const warnPlaceholdersSame = warnKeys.every((k) => placeholderSet(zhDict[k]) === placeholderSet(enDict[k]))
+  const warnGuideOk = warnBlock.includes("t('backup.plainWarnTitle')")
+    && warnBlock.includes("t('backup.plainWarnBodyBefore')")
+    && warnBlock.includes('<code>MEMORY_LATTICE_BACKUP_PASSPHRASE</code>')
+    && warnBlock.includes("t('backup.plainWarnBodyAfter')")
+  const warnUiOk = clientSrc.includes('.ml-backup-warning {')
+    && clientSrc.includes('.ml-backup-warning code {')
+    && warnCondOk
+    && warnBlock.includes('className="ml-backup-warning" role="note"')
+    && warnBlock.length > 0 && !/[\u4e00-\u9fff]/.test(warnBlock)
+  check('T5.1 备份警告：明文自动备份警告块、判定条件、i18n 占位符与加密引导齐全且无硬编码中文',
+    warnUiOk && warnKeysPresent && warnPlaceholdersSame && warnGuideOk,
+    JSON.stringify({ warnUiOk, warnKeysPresent, warnPlaceholdersSame, warnGuideOk, warnBlockLen: warnBlock.length }))
+
+  const prevPass = process.env[backup.BACKUP_PASS_ENV]
+  const drillSrc = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t51-src-'))
+  const drillDst = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t51-dst-'))
+  const failWrong = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t51-wrong-'))
+  const failMissing = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t51-missing-'))
+  const autoFailRoot = mkdtempSync(path.join(tmpdir(), 'memory-lattice-t51-auto-'))
+  try {
+    store.writeMemory(drillSrc, { layer: 'stm', kind: 'event', title: '演练短期条目', body: '短期正文 alpha-571', tags: ['演练', '短期'], status: 'active' })
+    store.writeMemory(drillSrc, { layer: 'ltm', kind: 'trait', title: '演练偏好条目', body: '长期正文 beta-571', tags: ['演练', '特质'], status: 'active' })
+    const synth = await synthesizePersona(drillSrc, null, null, { trigger: 'scheduled' })
+    const srcMemRows = getDb(drillSrc).prepare('SELECT title, body, tags, layer FROM memories WHERE deleted_at IS NULL ORDER BY id').all()
+    const srcSnaps = getDb(drillSrc).prepare('SELECT content, summary, trigger, memory_count FROM persona_snapshots ORDER BY id').all()
+    const built = backup.buildPayload(drillSrc)
+    const armored = backup.encryptPayload(built.payload, 'restore-drill-pass-123')
+    let armoredObj = null
+    try { armoredObj = JSON.parse(armored) } catch {}
+    const encOk = !!armoredObj && !!armoredObj.encrypted && typeof armoredObj.encrypted === 'object'
+      && typeof armoredObj.data === 'string'
+      && !armored.includes('演练短期条目') && !armored.includes('演练偏好条目')
+      && !armored.includes('短期正文 alpha-571') && !armored.includes('长期正文 beta-571')
+    const pv = importer.previewImport(drillDst, armored, { mode: 'skip', passphrase: 'restore-drill-pass-123' })
+    const ap = importer.applyImport(drillDst, armored, { mode: 'skip', passphrase: 'restore-drill-pass-123' })
+    const dstMemRows = getDb(drillDst).prepare('SELECT title, body, tags, layer FROM memories WHERE deleted_at IS NULL ORDER BY id').all()
+    const dstSnaps = getDb(drillDst).prepare('SELECT content, summary, trigger, memory_count FROM persona_snapshots ORDER BY id').all()
+    const normMem = (rows) => rows.map((r) => ({ title: r.title, body: r.body, tags: store.parseTags(r.tags), layer: r.layer }))
+    const normSnap = (rows) => rows.map((r) => ({ content: r.content, summary: r.summary, trigger: r.trigger, memory_count: r.memory_count }))
+    check('T5.1 恢复演练：加密导出→新库预览导入→记忆与人格快照完整还原',
+      synth.ok === true && srcMemRows.length === 2 && srcSnaps.length === 1
+      && encOk
+      && pv.ok === true && pv.encrypted === true && pv.create === 2 && pv.personaNew === 1
+      && ap.ok === true && ap.created === 2 && ap.personas === 1
+      && dstMemRows.length === srcMemRows.length
+      && eq(normMem(srcMemRows), normMem(dstMemRows))
+      && dstSnaps.length === srcSnaps.length
+      && eq(normSnap(srcSnaps), normSnap(dstSnaps)),
+      JSON.stringify({
+        synth: { ok: synth.ok, mode: synth.mode }, encOk,
+        pv: { ok: pv.ok, create: pv.create, personaNew: pv.personaNew, error: pv.error },
+        ap: { ok: ap.ok, created: ap.created, personas: ap.personas, error: ap.error },
+        src: srcMemRows.length, dst: dstMemRows.length, srcSnaps: srcSnaps.length, dstSnaps: dstSnaps.length,
+      }))
+
+    const attempt = (root, raw, opts) => {
+      let pvThrew = '', apThrew = ''
+      let pvRes = null, apRes = null
+      try { pvRes = importer.previewImport(root, raw, opts) } catch (e) { pvThrew = String(e?.message || e) }
+      try { apRes = importer.applyImport(root, raw, opts) } catch (e) { apThrew = String(e?.message || e) }
+      const counts = getDb(root).prepare('SELECT (SELECT COUNT(*) FROM memories) AS memories, (SELECT COUNT(*) FROM persona_snapshots) AS snaps').get()
+      return { pvRes, apRes, pvThrew, apThrew, counts }
+    }
+    const rejected = (r) => !r.pvThrew && !r.apThrew
+      && r.pvRes?.ok === false && r.apRes?.ok === false
+      && /解密失败|口令/.test(String(r.pvRes?.error || ''))
+      && /解密失败|口令/.test(String(r.apRes?.error || ''))
+      && Number(r.counts.memories) === 0 && Number(r.counts.snaps) === 0
+    const wrongRes = attempt(failWrong, armored, { mode: 'skip', passphrase: 'wrong-restore-pass' })
+    const missingRes = attempt(failMissing, armored, { mode: 'skip' })
+
+    store.writeMemory(autoFailRoot, { layer: 'ltm', kind: 'knowledge', title: '缺口令自动备份甲', body: '不应落盘的正文', status: 'active' })
+    const fixedWm = '2026-01-01T00:00:00.000Z'
+    backup.writeWatermark(autoFailRoot, fixedWm)
+    setConfig(getDb(autoFailRoot), 'lastAutoBackupAt', fixedWm)
+    delete process.env[backup.BACKUP_PASS_ENV]
+    const autoMiss = backup.runAutoBackup(autoFailRoot, { encrypt: true, keep: 3 })
+    const autoDir = backup.resolveBackupDir(autoFailRoot, '')
+    let autoFiles = []
+    try { autoFiles = readdirSync(autoDir) } catch {}
+    const autoSafeOk = autoMiss.ok === false && autoMiss.skipped === 'passphrase-missing'
+      && autoFiles.length === 0
+      && backup.readWatermark(autoFailRoot) === fixedWm
+      && backup.readLastAutoBackupAt(autoFailRoot) === fixedWm
+    check('T5.1 失败安全：错误/缺失口令导入被拒且不污染目标库，自动加密备份缺口令不落盘不推进水位',
+      rejected(wrongRes) && rejected(missingRes) && autoSafeOk,
+      JSON.stringify({
+        wrong: { pv: wrongRes.pvRes?.ok, ap: wrongRes.apRes?.ok, pvErr: wrongRes.pvRes?.error, apErr: wrongRes.apRes?.error, pvThrew: wrongRes.pvThrew, apThrew: wrongRes.apThrew, counts: wrongRes.counts },
+        missing: { pv: missingRes.pvRes?.ok, ap: missingRes.apRes?.ok, counts: missingRes.counts },
+        autoMiss: { ok: autoMiss.ok, skipped: autoMiss.skipped }, autoFiles: autoFiles.length,
+        wm: backup.readWatermark(autoFailRoot), lastAuto: backup.readLastAutoBackupAt(autoFailRoot),
+      }))
+  } finally {
+    if (prevPass === undefined) delete process.env[backup.BACKUP_PASS_ENV]
+    else process.env[backup.BACKUP_PASS_ENV] = prevPass
+    for (const r of [drillSrc, drillDst, failWrong, failMissing, autoFailRoot]) {
+      try { closeDb(r); rmSync(r, { recursive: true, force: true }) } catch {}
+    }
+  }
+}
+
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查
 const saidSmoke = Number((/npm test\s+#\s*(\d+)\s*项守卫/.exec(readme) || [])[1])
 check('README 声明的守卫数与实测一致', saidSmoke === pass + fail + 1, `README=${saidSmoke} 实测=${pass + fail + 1}`)
