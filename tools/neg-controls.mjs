@@ -63,7 +63,7 @@ const cases = [
   { name: 'node 引擎下限退回 >=22（node:sqlite 不兼容）', file: 'package.json', from: `  "engines": {\n    "node": ">=22.13.0",`, to: `  "engines": {\n    "node": ">=22",`, expect: 'node 引擎下限覆盖 node:sqlite 稳定版（>=22.13.0）' },
   { name: '备份计时退回每次启动清零', file: 'index.js', from: '    let lastAutoBackupAt = readBackupStamp()', to: '    let lastAutoBackupAt = 0', expect: '自动备份计时从库里读回（重启不重置）' },
   { name: '备份失败也推进计时（失败分支被去掉）', file: 'index.js', from: '        if (!r.ok) {\n          const why = r.skipped === \'passphrase-missing\'', to: '        if (false) {\n          const why = r.skipped === \'passphrase-missing\'', expect: '自动备份仅在成功后推进计时' },
-  { name: '自动召回退回全局单例（跨会话串味）', file: 'index.js', from: '    const st = stateFor(resolveSid(sid))', to: "    const st = stateFor('default')", expect: '自动召回状态按会话隔离（Map + sid，非全局单例）' },
+  { name: '自动召回退回全局单例（跨会话串味）', file: 'index.js', from: ': stateFor(sidKey)', to: ": stateFor('default')", expect: '自动召回状态按会话隔离（Map + sid，非全局单例）' },
   { name: '删除不再二次确认', file: 'src/client.jsx', from: "              if (!window.confirm(t('card.confirmDelete'))) return\n              onAct('delete', m)", to: "              onAct('delete', m)", expect: '删除前有二次确认' },
   { name: '回收站没有恢复入口', file: 'src/client.jsx', from: "            {m.status === 'deleted' && <button onClick={() => onAct('restore', m)}>{t('common.restore')}</button>}\n", to: "", expect: '回收站有恢复入口' },
   { name: '回收站不再是独立选项卡', file: 'src/client.jsx', from: "    ['recycle', tr('tab.recycle'), recycleCount], ['about', tr('tab.about')],\n", to: "    ['about', tr('tab.about')],\n", expect: '回收站是独立选项卡' },
@@ -291,7 +291,7 @@ const cases = [
   { name: '人格非法间隔回退失效（未到间隔也触发）', file: 'lib/scheduler.js', from: 'const hours = intervalHoursOf(c.personaIntervalHours)', to: 'const hours = Number.isFinite(Number(c.personaIntervalHours)) && Number(c.personaIntervalHours) > 0 ? Number(c.personaIntervalHours) : 1', expect: '人格间隔判断' },
   // T4.1b index.js 调度接线与启动补跑（3 条新增守卫各配一条负向控制）
   { name: '备份定时器改回空回调（不再复用 runBackupTick）', file: 'index.js', from: 'const backupTimer = setInterval(() => runBackupTick(), 10 * 60_000)', to: 'const backupTimer = setInterval(() => {}, 10 * 60_000)', expect: '调度接线：index.js 复用 scheduler' },
-  { name: '人格上次合成时间退回裸 Date.parse（时区失真）', file: 'index.js', from: 'return row?.created_at ? Math.max(0, parseDbTime(row.created_at)) : 0', to: 'return row?.created_at ? Math.max(0, Date.parse(row.created_at)) : 0', expect: '人格调度：读取 persona_snapshots.created_at' },
+  { name: '人格上次合成时间退回裸 Date.parse（时区失真）', file: 'index.js', from: 'try { return personaWatermarkMs(vaultDir()) } catch { return 0 }', to: "try { return Date.parse(getDb(vaultDir()).prepare('SELECT created_at FROM persona_snapshots ORDER BY id DESC LIMIT 1').get()?.created_at || 0) } catch { return 0 }", expect: '人格调度：读取 persona_snapshots.created_at' },
   { name: '启动补跑定时器不被清理', file: 'index.js', from: 'clearTimeout(startupTimer)', to: 'void startupTimer', expect: '启动补跑：unref + 清理 + stopped' },
   // T5.1 备份警告 / 恢复演练 / 失败安全（3 条新增守卫各配一条负向控制）
   { name: '明文自动备份警告判定被写死为 false（警告块永不显示）', file: 'src/client.jsx', from: "  const autoPlainWarn = (auto && auto.enabled && auto.encrypt === false) || (cfg?.settings?.backupAuto === true && cfg?.settings?.backupEncrypt !== true)", to: '  const autoPlainWarn = false', expect: 'T5.1 备份警告：明文自动备份警告块、判定条件、i18n 占位符与加密引导齐全且无硬编码中文' },
@@ -348,6 +348,11 @@ const cases = [
   { name: '蒸馏提示词忽略语言选择', file: 'lib/capture.js', from: 'system: isEnglish(lang) ? DISTILL_SYSTEM_EN : DISTILL_SYSTEM_ZH,', to: 'system: DISTILL_SYSTEM_ZH,', expect: 'T6.3 后端生成 prompt 语言指令与调用方传参：蒸馏/语义扩写/画像/夜巡按 lang 切换双语提示且默认中文，调用方按 uiLang 传 lang，无新增语言配置与 fetch 出站' },
   // T6.3 后端 API 手动路径跟随 uiLang（1 条新增守卫配一条负向控制）
   { name: '人格接口忽略 uiLang 传参', file: 'lib/api.js', from: 'const cur = currentPersona(root, contentLangOf(getSettings()))', to: 'const cur = currentPersona(root)', expect: 'T6.3 后端 API 手动路径：/persona、/persona/synthesize 与 /patrol 跟随 uiLang（en 输出英文并保留原中文标题，auto/zh-CN 回退中文）' },
+  { name: 'F1 工作记忆注入取 .text（maskSensitive 返回字符串）', file: 'index.js', from: "if (wb) blocks.push('', maskSensitive(wb))", to: "if (wb) blocks.push('', maskSensitive(wb).text)", expect: 'F1 工作记忆注入' },
+  { name: 'F2 Persona 素材退回标题-only（不发送正文与日期）', file: 'lib/persona.js', from: '    const line = `- [${m.kind}] ${m.title}（强度 ${m.strength}，${personaMaterialDate(m?.updated_at)}）：${excerpt}`', to: '    const line = `- [${m.kind}] ${m.title}（强度 ${m.strength}）`', expect: 'F2 Persona 素材' },
+  { name: 'F3 注入预览去掉 dry-run 分支（写 lastInjectedKey 并污染预览）', file: 'index.js', from: 'if (!dryRun) st.lastInjectedKey = key', to: 'st.lastInjectedKey = key', expect: 'F3 注入预览去副作用' },
+  { name: 'F4 排除后重聚合快照标记成普通手动来源（临时快照推进水位）', file: 'lib/persona.js', from: ".run(content, summary.slice(0, 200), 'exclusion-refresh', material.length, JSON.stringify(evidenceIds))", to: ".run(content, summary.slice(0, 200), 'manual', material.length, JSON.stringify(evidenceIds))", expect: 'F4 排除证据即时失效' },
+  { name: 'F5 LLM 失败快照不再标记降级 trigger（失败也推进水位）', file: 'lib/persona.js', from: "const storedTrigger = mode === 'llm' ? trigger : (degraded ? `${trigger}-fallback` : trigger)", to: 'const storedTrigger = trigger', expect: 'F5 LLM 失败不推进重试水位' },
 ]
 
 // ---- 运行器（0.2.16 自恢复）：残留 .neg 先还原、文件锁防并发、每条 try/finally 还原 ----

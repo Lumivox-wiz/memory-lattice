@@ -1436,7 +1436,7 @@ console.log('\n[18] 自动定时备份：目录越界回落 / 口令不落盘 / 
   })())
   check('自动召回状态按会话隔离（Map + sid，非全局单例）',
     /const recallState = new Map\(\)/.test(idx) && /const activeSessions = new Set\(\)/.test(idx)
-    && /stateFor\(resolveSid\(sid\)\)/.test(idx) && /activeSessions\.size === 1/.test(idx)
+    && /const sidKey = resolveSid\(sid\)/.test(idx) && /stateFor\(sidKey\)/.test(idx) && /activeSessions\.size === 1/.test(idx)
     && /st\.lastInjectedKey/.test(idx) && !/let lastInjectedKey/.test(idx) && !/lastActiveSession/.test(idx))
 
   // ---------- ⑦ 交付纪律（CI / 发布链路不许悄悄退化）----------
@@ -4487,11 +4487,11 @@ console.log('\n[34] T4.1b scheduler wiring & startup catch-up')
   })()
   check('人格调度：读取 persona_snapshots.created_at 经 parseDbTime 判定，不再用进程内 lastPersonaAt 重置',
     !/let lastPersonaAt = 0/.test(idx)
-    && /SELECT created_at FROM persona_snapshots ORDER BY id DESC LIMIT 1/.test(idx)
-    && readStampBlock.includes('parseDbTime(row.created_at)')
-    && !readStampBlock.includes('Date.parse(row.created_at)')
+    && /import \{[^}]*personaWatermarkMs[^}]*\} from '\.\/lib\/persona\.js'/.test(idx)
+    && readStampBlock.includes('personaWatermarkMs(vaultDir())')
+    && !/Date\.parse\(/.test(readStampBlock)
     && /isPersonaDue\(\{ now, cfg, lastPersonaAtMs: readPersonaStamp\(\) \}\)/.test(idx),
-    JSON.stringify({ legacyReset: /let lastPersonaAt = 0/.test(idx), readStampHasParse: readStampBlock.includes('parseDbTime(row.created_at)') }))
+    JSON.stringify({ legacyReset: /let lastPersonaAt = 0/.test(idx), readStampHasWatermark: readStampBlock.includes('personaWatermarkMs(vaultDir())') }))
 
   check('启动补跑：unref + 清理 + stopped 检查，parseDbTime / 加密缺口令 / LLM 出站闸门保留',
     /const startupTimer = setTimeout\(\(\) => \{\n\s+if \(stopped\) return\n\s+runPatrolTick\(\)\n\s+runBackupTick\(\)\n\s+void runPersonaTick\(\)\n\s+\}, 0\)/.test(idx)
@@ -4751,8 +4751,7 @@ console.log('\n[36] T4.2a schedule health pure functions & read-only API')
     && sBlock.includes('buildScheduleHealth({')
     && sBlock.includes('latestPatrol(vaultDir())')
     && sBlock.includes('parseDbTime(readLastAutoBackupAt(vaultDir()))')
-    && sBlock.includes('SELECT created_at FROM persona_snapshots ORDER BY id DESC LIMIT 1')
-    && sBlock.includes('parseDbTime(row.created_at)')
+    && sBlock.includes('personaWatermarkMs(vaultDir())')
     && forbiddenInStatus.every((s) => !sBlock.includes(s))
     && !sBlock.includes('modelPath') && !/passphrase/i.test(sBlock),
     JSON.stringify({ start: sStart, end: sEnd, len: sBlock.length, hits: forbiddenInStatus.filter((s) => sBlock.includes(s)) }))
@@ -6808,6 +6807,228 @@ console.log('\n[53] T6.3 API manual paths follow uiLang')
   check('T6.3 后端 API 手动路径：/persona、/persona/synthesize 与 /patrol 跟随 uiLang（en 输出英文并保留原中文标题，auto/zh-CN 回退中文）',
     enOk && synthOk && patrolEnOk && autoOk && patrolZhOk && synthZhOk,
     JSON.stringify(diag))
+}
+
+// ============ 54. 0.3.1 defect guards ============
+console.log('\n[54] v0.3.1 defect guards')
+{
+  const f1Root = path.join(ROOT, 'f1-vault')
+  try {
+    const wmod = await import('../lib/working.js')
+    wmod.remember(f1Root, 'F1_WORK_MEMORY_MARKER 记得交付', 'todo', Date.now(), { suggested: 0 })
+    const idxMod = await import('../index.js')
+    const validated = idxMod.Config['~standard'].validate({})
+    const cfgObj = validated && !validated.issues ? validated.value : {}
+    cfgObj.vaultDir = f1Root
+    cfgObj.autoCapture = false
+    const ctxF1 = {
+      get: (k) => (k === 'tools' ? { register: () => {} } : undefined),
+      on: () => () => {},
+      off: () => {},
+      effect: (fn) => { try { return fn() } catch { return undefined } },
+      inject: () => {},
+      systemPrompt: { section: () => () => {} },
+      fiber: { entry: { options: { id: 'memory-lattice' } } },
+    }
+    const diag = idxMod.apply(ctxF1, cfgObj)
+    const preview = diag.diagnostics().injectPreview()
+    check('F1 工作记忆注入：组装后的 section 包含已确认工作记忆标记且不含 undefined',
+      preview.includes('【还没做完的事】') && preview.includes('F1_WORK_MEMORY_MARKER') && !preview.includes('undefined'),
+      JSON.stringify({ hasMarker: preview.includes('F1_WORK_MEMORY_MARKER'), hasHeading: preview.includes('【还没做完的事】'), hasUndefined: preview.includes('undefined'), head: preview.slice(0, 160) }))
+  } finally {
+    try { closeDb(f1Root) } catch {}
+    try { rmSync(f1Root, { recursive: true, force: true }) } catch {}
+  }
+}
+
+// ============ 55. 0.3.1 F2 persona material guard ============
+console.log('\n[55] v0.3.1 F2 persona material')
+{
+  const f2Root = mkdtempSync(path.join(tmpdir(), 'ml-f2-'))
+  try {
+    const personaMod = await import('../lib/persona.js')
+    const f2Db = getDb(f2Root)
+    const f2Write = (kind, title, body, strength, updatedAt) => {
+      const id = store.writeMemory(f2Root, { layer: 'ltm', kind, title, body, status: 'active' }).id
+      f2Db.prepare('UPDATE memories SET strength = ?, updated_at = ? WHERE id = ?').run(strength, updatedAt, id)
+      return id
+    }
+    f2Write('trait', 'F2 高强度偏好', 'F2_BODY_KEEP_MARKER 正文内容 2026', 9.0, '2026-11-02 03:04:05')
+    const f2Excluded = f2Write('trait', 'F2 被排除条目', 'F2_BODY_EXCLUDED_MARKER 不应出现', 9.5, '2026-11-03 03:04:05')
+    personaMod.excludeFromPersona(f2Root, f2Excluded)
+    f2Write('preference', 'F2 日期未知条目', 'F2_BODY_UNKNOWN_MARKER 无日期', 8.8, null)
+    const f2Ins = f2Db.prepare("INSERT INTO memories (layer, kind, title, body, status, strength, updated_at) VALUES ('ltm', ?, ?, ?, 'active', ?, ?)")
+    for (let i = 0; i < 55; i++) {
+      const body = i === 54 ? 'F2_TAIL_LOW_MARKER ' + '低强度尾部正文'.repeat(12) : 'F2_FILL_' + i + ' ' + '填充正文内容'.repeat(18)
+      f2Ins.run('preference', 'F2 填充条目 ' + i, body, 7 - i * 0.05, `2026-10-${String((i % 28) + 1).padStart(2, '0')} 01:00:00`)
+    }
+    const f2Material = collectMaterial(f2Root)
+    const f2Text = personaMod.formatPersonaMaterialText(f2Material)
+    const f2Order = [
+      { id: 3, kind: 'trait', title: 'T3', body: '', strength: 2, updated_at: '2026-01-01 00:00:00' },
+      { id: 1, kind: 'trait', title: 'T1', body: '', strength: 2, updated_at: '2026-01-01 00:00:00' },
+      { id: 2, kind: 'trait', title: 'T2', body: '', strength: 3, updated_at: '2026-01-02 00:00:00' },
+      { id: 4, kind: 'trait', title: 'T4', body: '', strength: 2, updated_at: '2026-02-01 00:00:00' },
+    ]
+    const f2OrderSnap = f2Order.map((x) => x.id).join(',')
+    const f2Sorted = personaMod.formatPersonaMaterialText(f2Order)
+    const f2OrderOk = f2Sorted.indexOf('T2') < f2Sorted.indexOf('T4') && f2Sorted.indexOf('T4') < f2Sorted.indexOf('T1') && f2Sorted.indexOf('T1') < f2Sorted.indexOf('T3') && f2Order.map((x) => x.id).join(',') === f2OrderSnap
+    const f2RulesOk = personaMod.PERSONA_SYSTEM_ZH.includes('同主题冲突以日期新者为准')
+      && personaMod.PERSONA_SYSTEM_EN.includes('for same-topic conflicts, prefer the newer-dated material')
+    let f2Captured = null
+    const f2Stub = {
+      stream: async function* (opts) {
+        f2Captured = opts
+        yield { type: 'text-delta', index: 0, text: '{"markdown":"# 用户画像\\n## 核心特质\\n- F2 守卫"}' }
+      },
+    }
+    const f2Synth = await synthesizePersona(f2Root, f2Stub, { provider: 'p', model: 'm' }, { trigger: 'manual' })
+    const f2Cap = JSON.stringify(f2Captured?.messages || '') + '\n' + String(f2Captured?.system || '')
+    check('F2 Persona 素材：正文与日期进入提示词、排除证据不出现、稳定排序且总长不超 6000 字预算',
+      f2Synth.ok === true && f2Synth.mode === 'llm' && !!f2Captured
+      && f2Text.length <= 6000 && f2Text.includes('F2 高强度偏好') && f2Text.includes('F2_BODY_KEEP_MARKER')
+      && f2Text.includes('2026-11-02') && f2Text.includes('日期未知')
+      && !f2Text.includes('F2_BODY_EXCLUDED_MARKER') && !f2Text.includes('F2_TAIL_LOW_MARKER')
+      && f2OrderOk && f2RulesOk
+      && f2Cap.includes('F2_BODY_KEEP_MARKER') && f2Cap.includes('2026-11-02')
+      && !f2Cap.includes('F2_BODY_EXCLUDED_MARKER')
+      && String(f2Captured?.system || '').includes('同主题冲突以日期新者为准'),
+      JSON.stringify({ len: f2Text.length, orderOk: f2OrderOk, rulesOk: f2RulesOk, keep: f2Text.includes('F2_BODY_KEEP_MARKER'), date: f2Text.includes('2026-11-02'), unknown: f2Text.includes('日期未知'), excluded: f2Text.includes('F2_BODY_EXCLUDED_MARKER'), tail: f2Text.includes('F2_TAIL_LOW_MARKER'), capKeep: f2Cap.includes('F2_BODY_KEEP_MARKER'), mode: f2Synth.mode }))
+  } finally {
+    try { closeDb(f2Root) } catch {}
+    try { rmSync(f2Root, { recursive: true, force: true }) } catch {}
+  }
+}
+
+// ============ 56. 0.3.1 F3 inject preview guard ============
+console.log('\n[56] v0.3.1 F3 inject preview')
+{
+  const f3Root = path.join(ROOT, 'f3-vault')
+  try {
+    const f3Mod = await import('../index.js')
+    const f3Mem = store.writeMemory(f3Root, { layer: 'ltm', kind: 'knowledge', title: 'F3QX 注入预览记忆', body: 'F3 预览去副作用 唯一内容', status: 'active' })
+    const f3Val = f3Mod.Config['~standard'].validate({})
+    const f3Cfg = f3Val && !f3Val.issues ? f3Val.value : {}
+    f3Cfg.vaultDir = f3Root
+    f3Cfg.autoCapture = false
+    f3Cfg.autoInject = true
+    f3Cfg.autoRecall = true
+    f3Cfg.injectMinScore = 0
+    f3Cfg.personaEnabled = false
+    f3Cfg.vectorRecall = false
+    const f3Listeners = {}
+    const f3Sections = []
+    const f3Ctx = {
+      get(k) { return k === 'tools' ? { register: () => {} } : undefined },
+      on(e, fn) { (f3Listeners[e] = f3Listeners[e] || []).push(fn); return () => {} },
+      off() {},
+      effect(fn) { try { return fn() } catch { return undefined } },
+      inject() {},
+      systemPrompt: { section(s) { f3Sections.push(s); return () => {} } },
+      fiber: { entry: { options: { id: 'memory-lattice' } } },
+    }
+    const f3Diag = f3Mod.apply(f3Ctx, f3Cfg)
+    const f3Fire = (f3Listeners['agent/turn-stopping'] || [])[0]
+    if (typeof f3Fire === 'function') {
+      f3Fire({ agent: { session: { id: 'f3-guard-s', ownEvents: () => [{
+        type: 'user/message',
+        data: { message: { role: 'user', content: [{ type: 'text', text: 'F3QX 注入预览记忆 触发预览去副作用排查' }] } },
+      }] } } })
+    }
+    await new Promise((r) => setTimeout(r, 60))
+    const f3Sec = f3Sections.find((s) => s.name === 'memory-lattice: recall') || f3Sections[0]
+    const f3P1 = f3Diag.diagnostics().injectPreview()
+    const f3P2 = f3Diag.diagnostics().injectPreview()
+    const f3Hits0 = Number(getDb(f3Root).prepare('SELECT hits FROM memories WHERE id = ?').get(f3Mem.id).hits || 0)
+    const f3Formal = typeof f3Sec?.text === 'function' ? f3Sec.text() : f3Sec?.text
+    const f3Hits1 = Number(getDb(f3Root).prepare('SELECT hits FROM memories WHERE id = ?').get(f3Mem.id).hits || 0)
+    check('F3 注入预览去副作用：预览不写 recallState/不记录 hits，随后正式组装仍可注入同一批记忆',
+      f3P1.includes('F3QX 注入预览记忆') && f3P2.includes('F3QX 注入预览记忆') && f3P1 === f3P2
+      && String(f3Formal || '').includes('F3QX 注入预览记忆') && f3Hits0 === 0 && f3Hits1 > 0,
+      JSON.stringify({ p1: f3P1.includes('F3QX 注入预览记忆'), p2: f3P2.includes('F3QX 注入预览记忆'), same: f3P1 === f3P2, formal: String(f3Formal || '').includes('F3QX 注入预览记忆'), hits0: f3Hits0, hits1: f3Hits1 }))
+  } finally {
+    try { closeDb(f3Root) } catch {}
+    try { rmSync(f3Root, { recursive: true, force: true }) } catch {}
+  }
+}
+
+// ============ 57. 0.3.1 F4/F5 persona reliability guards ============
+console.log('\n[57] v0.3.1 F4/F5 persona reliability')
+{
+  const f4Root = mkdtempSync(path.join(tmpdir(), 'ml-f4-'))
+  try {
+    const personaMod = await import('../lib/persona.js')
+    const f4Db = getDb(f4Root)
+    const a = store.writeMemory(f4Root, { layer: 'ltm', kind: 'trait', title: 'F4_EXCLUDE_TITLE_甲', body: 'alpha', status: 'active' })
+    const b = store.writeMemory(f4Root, { layer: 'ltm', kind: 'trait', title: 'F4_KEEP_TITLE_乙', body: 'beta', status: 'active' })
+    f4Db.prepare('UPDATE memories SET strength = 3 WHERE id IN (?, ?)').run(a.id, b.id)
+    const initSnap = await synthesizePersona(f4Root, null, null, { trigger: 'scheduled' })
+    f4Db.prepare("UPDATE persona_snapshots SET created_at = '2026-01-01 00:00:00' WHERE id = ?").run(initSnap.id)
+    const wmBefore = personaMod.personaWatermarkMs(f4Root)
+    const f4Api = createApi({ vaultDir: () => f4Root, sessionToken: 'test-token', getSettings: () => ({}), log: () => {}, configKeys: [] })
+    const ex = await callApi(f4Api, '/persona/exclude', { method: 'POST', body: { id: a.id } })
+    const curEx = personaMod.currentPersona(f4Root)
+    const lastEx = f4Db.prepare('SELECT trigger FROM persona_snapshots ORDER BY id DESC LIMIT 1').get()
+    const wmEx = personaMod.personaWatermarkMs(f4Root)
+    const inc = await callApi(f4Api, '/persona/exclude', { method: 'POST', body: { id: a.id, exclude: false } })
+    const curInc = personaMod.currentPersona(f4Root)
+    const lastInc = f4Db.prepare('SELECT trigger FROM persona_snapshots ORDER BY id DESC LIMIT 1').get()
+    const wmInc = personaMod.personaWatermarkMs(f4Root)
+    const clientSrcF4 = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+    const uiF4Ok = clientSrcF4.includes("'exclusion-refresh': 'trigger.exclusion-refresh'")
+      && clientSrcF4.includes("(persona.current.temporary || persona.current.degraded)")
+      && i18n.MESSAGES['zh-CN']['trigger.exclusion-refresh'] === '已按排除重聚合，等待下次合成'
+      && typeof i18n.MESSAGES.en['trigger.exclusion-refresh'] === 'string'
+    check('F4 排除证据即时失效：排除后当前画像不含被排除证据、恢复后可重新进入、临时重聚合不推进水位且明确标记临时结果',
+      ex.code === 200 && ex.body?.ok === true && ex.body?.temporary === true && ex.body?.trigger === 'exclusion-refresh'
+      && curEx?.temporary === true && curEx.degraded === false
+      && !String(curEx?.content || '').includes('F4_EXCLUDE_TITLE_甲') && String(curEx?.content || '').includes('F4_KEEP_TITLE_乙')
+      && lastEx?.trigger === 'exclusion-refresh'
+      && wmBefore > 0 && wmEx === wmBefore
+      && inc.code === 200 && inc.body?.ok === true && inc.body?.temporary === true
+      && curInc?.temporary === true && String(curInc?.content || '').includes('F4_EXCLUDE_TITLE_甲')
+      && lastInc?.trigger === 'exclusion-refresh' && wmInc === wmBefore
+      && uiF4Ok,
+      JSON.stringify({ ex: ex.body, curEx: { hasA: String(curEx?.content || '').includes('F4_EXCLUDE_TITLE_甲'), hasB: String(curEx?.content || '').includes('F4_KEEP_TITLE_乙'), temporary: curEx?.temporary, trigger: curEx?.trigger }, lastEx, wmBefore, wmEx, inc: inc.body, curInc: { hasA: String(curInc?.content || '').includes('F4_EXCLUDE_TITLE_甲'), temporary: curInc?.temporary }, lastInc, wmInc, uiF4Ok }))
+  } finally {
+    try { closeDb(f4Root) } catch {}
+    try { rmSync(f4Root, { recursive: true, force: true }) } catch {}
+  }
+
+  const f5Root = mkdtempSync(path.join(tmpdir(), 'ml-f5-'))
+  try {
+    const personaMod = await import('../lib/persona.js')
+    store.writeMemory(f5Root, { layer: 'ltm', kind: 'trait', title: 'F5 素材', body: 'f5', status: 'active' })
+    const failLlm = { stream: async function* () { throw new Error('mock-f5-fail') } }
+    const f5Route = { provider: 'p', model: 'm' }
+    const r1 = await synthesizePersona(f5Root, failLlm, f5Route, { trigger: 'scheduled' })
+    const w1 = personaMod.personaWatermarkMs(f5Root)
+    const r2 = await synthesizePersona(f5Root, failLlm, f5Route, { trigger: 'scheduled' })
+    const w2 = personaMod.personaWatermarkMs(f5Root)
+    const dueAfterFail = isPersonaDue({ now: Date.now(), cfg: { personaEnabled: true }, lastPersonaAtMs: personaMod.personaWatermarkMs(f5Root) })
+    const okLlm = { stream: async function* () { yield { type: 'text-delta', index: 0, text: '{"markdown":"# 用户画像\\n## 核心特质\\n- F5 ok"}' } } }
+    const okRes = await synthesizePersona(f5Root, okLlm, f5Route, { trigger: 'scheduled' })
+    const w3 = personaMod.personaWatermarkMs(f5Root)
+    const dueAfterOk = isPersonaDue({ now: Date.now() + 1000, cfg: { personaEnabled: true, personaIntervalHours: 24 }, lastPersonaAtMs: w3 })
+    const curF5 = personaMod.currentPersona(f5Root)
+    const triggersF5 = getDb(f5Root).prepare('SELECT trigger FROM persona_snapshots ORDER BY id').all().map((r) => r.trigger)
+    const clientSrcF5 = readFileSync(new URL('../src/client.jsx', import.meta.url), 'utf8')
+    const uiF5Ok = clientSrcF5.includes("'scheduled-fallback': 'trigger.scheduled-fallback'")
+      && clientSrcF5.includes("'manual-fallback': 'trigger.manual-fallback'")
+      && clientSrcF5.includes("r.degraded ? ' · ' + tr('toast.synthDegraded')")
+      && typeof i18n.MESSAGES['zh-CN']['toast.synthDegraded'] === 'string'
+      && typeof i18n.MESSAGES.en['toast.synthDegraded'] === 'string'
+    check('F5 LLM 失败不推进重试水位：连续失败两次水位不推进且每 tick 仍到期重试、降级快照明确标记，随后 LLM 成功才推进水位',
+      r1.ok === true && r1.mode === 'fallback' && r1.degraded === true && r1.trigger === 'scheduled-fallback'
+      && w1 === 0 && r2.ok === true && r2.trigger === 'scheduled-fallback' && w2 === 0 && dueAfterFail === true
+      && okRes.ok === true && okRes.mode === 'llm' && okRes.degraded === false && okRes.trigger === 'scheduled'
+      && w3 > 0 && dueAfterOk === false && curF5?.degraded === false
+      && eq(triggersF5, ['scheduled-fallback', 'scheduled-fallback', 'scheduled']) && uiF5Ok,
+      JSON.stringify({ r1: { ok: r1.ok, mode: r1.mode, degraded: r1.degraded, trigger: r1.trigger }, w1, r2: { trigger: r2.trigger }, w2, dueAfterFail, okRes: { mode: okRes.mode, degraded: okRes.degraded, trigger: okRes.trigger }, w3, dueAfterOk, curF5: curF5?.trigger, triggersF5, uiF5Ok }))
+  } finally {
+    try { closeDb(f5Root) } catch {}
+    try { rmSync(f5Root, { recursive: true, force: true }) } catch {}
+  }
 }
 
 // +1：本条自身也算一项守卫，此刻还没计入 pass/fail —— 所以它必须是文件里最后一条检查

@@ -788,7 +788,7 @@ const formatScheduleTime = (v, lang = DEFAULT_LANGUAGE) => {
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
   }
 }
-const PERSONA_TRIGGER_LABEL = { manual: 'trigger.manual', scheduled: 'trigger.scheduled', auto: 'trigger.auto', import: 'trigger.import', 'live-aggregate': 'trigger.live-aggregate' }
+const PERSONA_TRIGGER_LABEL = { manual: 'trigger.manual', scheduled: 'trigger.scheduled', auto: 'trigger.auto', import: 'trigger.import', 'live-aggregate': 'trigger.live-aggregate', 'exclusion-refresh': 'trigger.exclusion-refresh', 'scheduled-fallback': 'trigger.scheduled-fallback', 'manual-fallback': 'trigger.manual-fallback' }
 const strengthChipClass = (v) => { const n = Number(v) || 0; return n >= 2 ? 'ml-str-high' : n >= 0.6 ? 'ml-str-mid' : 'ml-str-low' }
 const fmtDec = (n, lang = DEFAULT_LANGUAGE, digits = 2) => {
   const num = Number(n)
@@ -1429,7 +1429,7 @@ export function App({ t, locale }) {
     say(tr('toast.synthStart'))
     const r = await api('/persona/synthesize', { method: 'POST', body: {} })
     say(r.ok
-      ? tr('toast.synthDone', { id: r.id, mode: r.mode === 'llm' ? tr('toast.synthModeLlm') : tr('toast.synthModeFallback'), note: r.note ? ' · ' + localizeServerError(r.note, effectiveLanguage) : '' })
+      ? tr('toast.synthDone', { id: r.id, mode: r.mode === 'llm' ? tr('toast.synthModeLlm') : tr('toast.synthModeFallback'), note: r.degraded ? ' · ' + tr('toast.synthDegraded') : (r.note ? ' · ' + localizeServerError(r.note, effectiveLanguage) : '') })
       : tr('error.synthFailed', { error: errText(r.error) }))
     loadPersona()
   }
@@ -2014,6 +2014,9 @@ export function App({ t, locale }) {
                     <div className="ml-panel-head">
                       <span>{tr('persona.currentTitle')}</span>
                       {persona.current && <span className="ml-panel-sub">{persona.current.exact ? tr('persona.snapshotVersion') : tr('persona.liveShort')}</span>}
+                      {persona.current?.exact && (persona.current.temporary || persona.current.degraded) && (
+                        <em className="ml-chip ml-chip-kind">{tr(PERSONA_TRIGGER_LABEL[persona.current.trigger] || persona.current.trigger)}</em>
+                      )}
                     </div>
                     {persona.current ? (
                       <div className="ml-md" dangerouslySetInnerHTML={{ __html: mdToHtml(persona.current.content) }} />

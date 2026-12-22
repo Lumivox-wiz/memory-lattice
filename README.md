@@ -404,8 +404,8 @@ node tools/bench.mjs --sizes 5000,20000 --queries 20 --json --out <结果.json>
 ```bash
 npm ci                 # 安装（含 peer：dsh-tools / dsh-llm / cordis）
 npm run build          # esbuild 打包客户端 → lib/client.js（自检语法）
-npm test               # 570 项守卫（含开源交付件元数据检查）
-npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（267 条）
+npm test               # 575 项守卫（含开源交付件元数据检查）
+npm run neg            # 负向控制：逐条改坏守卫，确认对应测试真的会红（272 条）
 npm run preview        # 用假数据渲染 UI 并截图到 tools/preview-*.png（改观感时用；不入库，文档截图在 docs/screenshots/）
 npm run e2e            # 前端 E2E：多宽度×亮暗×中英布局审计 + 交互断言（需要本机 Edge；输出到系统临时目录，不入库）
 ```
