@@ -31,7 +31,7 @@ Unlike a conventional memory plugin that tries to remember everything forever, M
 - **Scheduling and review improvements:** patrol, automatic backups, and persona synthesis can catch up after DSH starts. The overview includes a read-only scheduler health card. The review center supports batch approval/rejection with confirmation and per-item failure reporting, pending summaries, possible-duplicate hints, and keyboard shortcuts. A three-step first-run wizard appears only for genuinely fresh installations; existing users are not interrupted.
 - **Minimal runtime footprint:** the only runtime package dependency is DSH's host-provided `@deepseek-ai/schemastery`. The rest uses `node:sqlite` and in-project BM25/vector indexing. There are no third-party runtime dependencies in the core plugin.
 
-## Installation and compatibility
+## 安装与兼容性 / Installation and compatibility
 
 The plugin is published on npm. Each GitHub Release also includes a prebuilt tarball, so normal installation does not require a local build.
 
@@ -177,7 +177,7 @@ The nebula is a hand-written 3D perspective projection rendered with canvas: clu
 | `memory_promote` | Manually promote STM to LTM. When review is enabled, the promoted item enters the pending queue. |
 | `memory_about` | Read-only meta-memory: hits, confirmations, strength, lifecycle, age, and neighbor count. |
 
-## Quick start
+## 上手示例 / Quick start
 
 1. **Talk normally.** Conversation is captured into STM. If distillation is enabled, a model can turn it into concise memories; distillation is off by default and requires a selected provider. Without distillation (or if it fails), raw capture is cleaned deterministically on-device without a model call.
 2. **Review new long-term memories.** Open the 🧠 panel → **Review** and approve entries you want to keep. Review-free mode can be selected in host settings with `auditMode=none`, but then you no longer approve each memory individually.
@@ -261,7 +261,7 @@ All deletion except an explicit vault clear is **soft deletion**. Confirmed dele
 
 You can validate the configuration by selecting **Back up now** in Settings. It uses the same logic as scheduled backup. If encrypted manual backup succeeds, the scheduled path uses the same encryption behavior. When scheduled backups are enabled without encryption, Settings displays a warning. DSH startup also catches up missed patrol, backup, and persona tasks; these tasks run only while the DSH process is alive and do not execute while DSH is closed.
 
-## Security and privacy boundaries
+## 安全与隐私边界 / Security and privacy boundaries
 
 | Threat | Mitigation and limitation |
 |---|---|
@@ -331,8 +331,8 @@ This is a single-machine sample, not a performance guarantee or fixed threshold.
 ```sh
 npm ci                 # Install dependencies (including DSH peer dependencies)
 npm run build          # Bundle the client from source into lib/client.js
-npm test               # Run smoke/guard tests
-npm run neg            # Negative controls: deliberately break guards and confirm they fail
+npm test               # 575 项守卫（smoke / guard tests）
+npm run neg（272 条） # Negative controls: deliberately break guards and confirm they fail
 npm run preview        # Render UI with fixture data and save screenshots under tools/
 npm run e2e            # Front-end E2E: responsive layouts and interaction assertions (requires local Edge)
 ```
@@ -401,7 +401,7 @@ docs/screenshots/          README screenshots
 
    **Never synchronize `memory-lattice.db` directly.** SQLite also uses `-wal` and `-shm` files, which a sync client may transfer independently and out of order, corrupting the database. Synchronize exported backup files under `backups/`; keep each device's live database local.
 
-## Help, contributing, and license
+## 获取帮助 / Help
 
 | Need | Where |
 |---|---|
@@ -410,6 +410,8 @@ docs/screenshots/          README screenshots
 | Contribute | See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, checks, and conventions |
 | Release history | [CHANGELOG.md](./CHANGELOG.md) |
 | Installation problems | Check the [installation section](#installation-and-compatibility), especially the selected profile and the requirement to restart DSH Desktop |
+
+## 参与贡献 / Contributing
 
 Issues and pull requests are welcome. Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before submitting changes.
 
