@@ -12,17 +12,6 @@
 
 与「记了就不忘」的传统记忆插件不同，忆枢的记忆有生命周期：**短期记忆会过期，长期记忆要复习，久不用会沉睡，人格从记忆里长出来。**
 
-> **English**
->
-> A DSH (DeepSeek Harness) memory plugin whose memories have a **lifecycle** — instead of storing everything forever:
-> short-term memories **expire after 48h**, long-term ones are rescheduled by **Ebbinghaus / SM-2 curves**,
-> and rarely-used ones **fall asleep** (revivable) rather than silently eating your context budget.
-> Long-term writes stop in an **approval center** — the agent cannot approve on its own.
-> Local-first, **no external services** — the only runtime dependency is DSH's own host-provided `@deepseek-ai/schemastery`; everything else is `node:sqlite` + self-built BM25 / vector index. MIT.
->
-> **UI language**: Simplified Chinese & English; follows the DSH host language by default, or switch manually in Settings. See **English Usage / Language** below for quick start and language details.
->
-> **0.3.0 additions**: an optional local embedding channel (experimental, off by default — requires a manually installed runtime package and local model; real-model quality, latency and memory have not been measured), semi-automatic backup-file sync with directory discovery, read-only preview and conflict lists (never syncs the SQLite database directly), batch approve/reject in the review center, a read-only schedule health card with startup catch-up, and a 3-step first-run wizard for fresh installs without interrupting existing users. No config change is required; restart DSH after upgrading.
 
 ![概览](./docs/screenshots/overview.png)
 
@@ -85,7 +74,7 @@ cd memory-lattice
 pwsh -File deploy.ps1          # 拷贝进 profile + 注册 bundle（DSH_HOME 或 ~/.dsh）
 ```
 
-不需要 `npm ci`：`lib/client.js` 已随仓库提交；运行时除 DSH 自家包（`@deepseek-ai/schemastery`，宿主提供）外无其他依赖（`node:sqlite` + 自研检索）。
+不需要 `npm ci`：`lib/client.js` 已随仓库提交；运行时除 DSH 自带的软件包（`@deepseek-ai/schemastery`，宿主提供）外无其他依赖（`node:sqlite` + 自研检索）。
 `npm ci` 只在你要跑测试或改代码时才需要。
 
 然后**完全退出 DSH Desktop（含托盘）再启动**——客户端 bundle 按 URL 缓存在内存里，热重载换不掉。启动后：设置 → 「忆枢记忆」、侧栏底部 🧠 入口。
@@ -143,25 +132,13 @@ pwsh -File deploy.ps1          # 拷贝进 profile + 注册 bundle（DSH_HOME �
 - **翻译范围**：界面标题、导航、按钮、表单、提示、Toast、错误提示以及日期/数字格式均已本地化；**你保存的记忆正文、标题与标签不会被自动翻译**。
 - **后端生成内容语言**：跟随 `uiLang`。蒸馏、语义扩写、人格画像、夜巡报告以及手动 API（`/patrol`、`/persona`、`/persona/synthesize`）在 `uiLang='en'` 时使用英文 prompt/模板；其余（含 `auto`、未设置、`zh-CN`）回退简体中文。用户已有记忆的标题/正文/标签及已有快照不翻译；不新增第二套语言配置；LLM prompt 明确要求输出语言；无 LLM 时本地 fallback 模板为双语；仍无新增出站。Agent 工具说明与回执仍为中文（未纳入本轮后端生成内容语言切换）。
 
-## English Usage / Language
-
-A concise English quick start; the detailed documentation above is in Chinese.
-
-- **Requirements**: DSH `>=0.1.5-alpha.2 <0.4.0-0`; the plugin itself needs Node `>=22.13` (DSH 0.3 has its own newer Node requirement, see Compatibility in the install section above).
-- **Install**: run `dsh plugin --profile desktop add memory-lattice`, or install the release tarball linked in the install section above; then fully quit and restart DSH Desktop (including the tray icon).
-- **Open**: Settings → Memory Lattice, or the Memory Lattice button in the sidebar footer.
-- **Interface language**: the UI ships in Simplified Chinese and English. Open the panel → **Settings** → **General preferences → Interface language**:
-  - **Follow DSH host language** (default) follows the DSH host language live and falls back to Simplified Chinese for unrecognized languages.
-  - **简体中文 / English** are manual overrides. Changes apply immediately and are saved automatically without reloading the panel or discarding unsaved settings, the current tab, or edited form values.
-  - A manual choice is kept after a full DSH restart; switch back to follow-the-host to return to automatic behavior.
-- **What is translated**: all panel chrome, buttons, dialogs, toasts, empty/loading states, known server error messages, and date/number formatting. Your memory titles, bodies, tags, and existing snapshots are never auto-translated. Backend-generated content follows `uiLang`: distillation, semantic expansion, persona profiles, patrol reports, and the manual APIs (`/patrol`, `/persona`, `/persona/synthesize`) use English prompts/templates when `uiLang='en'`; `auto`, unset, and `zh-CN` fall back to Simplified Chinese. There is no second language setting, LLM prompts explicitly require the output language, local fallback templates are bilingual, and no new outbound calls are added. Agent tool descriptions/results remain in Chinese (outside this backend content language scope).
 
 ## 首次启动向导
 
 仅在**真·新装**时打开面板会自动弹出 3 步向导：本地记忆库为空（没有记忆、人格快照、工作记忆、审核日志、夜巡报告等数据），且配置中除迁移标记外没有任何键。已有数据或已有配置的老用户升级后不会弹出向导——即使旧配置里缺少 `onboardingDone` 字段；如果宿主里是旧服务端（`/config` 没有 `isNewInstall` 字段）也不会弹。在你显式选择并确认之前，不会自动修改任何配置：
 
 1. **安全边界**：说明默认严格审核、本地存储与本地向量召回、默认不开启任何出站处理，并提示备份加密口令只从环境变量读取。
-2. **环境检测**：检测可用 Provider 与本机数据目录（可复制路径，复制失败时提示手动选择复制）。没有 Provider 也可以继续并完成向导，不影响本地记录与检索。
+2. **环境检测**：检测可用的模型服务提供方与本机数据目录（可复制路径，复制失败时提示手动选择复制）。没有 Provider 也可以继续并完成向导，不影响本地记录与检索。
 3. **显式选择**：选择「保持严格」（只写入 `auditMode=all` 与 `onboardingDone=true`）、「应用推荐配置」（显式写入推荐值，不改动备份、加密、数据目录等其他键，也不开启出站或 embedding），或「跳过」（只写入 `onboardingDone=true`，不改动其他任何配置）。每一步都提供跳过按钮与说明。选择免审模式（`auditMode=none`）必须再勾选一次风险确认，否则推荐按钮保持禁用。
 
 确认保存后写入 `onboardingDone=true` 持久化到插件设置，之后启动不再弹出向导；兼容已有设置与记忆数据。
@@ -487,7 +464,7 @@ docs/screenshots/       README 用的截图
 
 欢迎提 Issue 与 PR —— 贡献指南见 [CONTRIBUTING.md](./CONTRIBUTING.md)，里面写了开发环境、改完要做什么、代码约定。
 
-## License
+## 许可证
 
 [MIT](./LICENSE) © 2026 澪梦 (Lumivox-wiz)
 
