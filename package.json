@@ -17,6 +17,7 @@
     "tools/import-export.mjs",
     "cordis.patch.yml",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE",
     "CHANGELOG.md"
   ],
