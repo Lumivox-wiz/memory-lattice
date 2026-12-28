@@ -105,7 +105,7 @@ const cases = [
   { name: 'section 插值又打开（记忆含 {{}} 炸组装）', file: 'index.js', from: '        interpolate: false,', to: '        interpolate: true,', expect: 'section 关闭 {{变量}} 插值' },
   { name: 'API 路由又走宿主 auth（桌面壳代理被挡）', file: 'index.js', from: "          auth: 'anonymous',", to: "          auth: 'required',", expect: 'API 路由显式 anonymous' },
   { name: '0.3 事件角色又按 role 猜（用户误标助手）', file: 'lib/capture.js', from: "if (type === 'user/message' || (type === 'message' && data?.role === 'user')) pushMessage(data, '用户')", to: "if (type === 'user/message' || (type === 'message' && data?.role === 'user')) pushMessage(data)", expect: 'DSH 0.3 事件形状角色不误标' },
-  { name: 'engines 又收窄到 <0.3.0-0（0.3 拒绝加载）', file: 'package.json', from: `  "engines": {\n    "node": ">=22.13.0",\n    "dsh": ">=0.1.5-alpha.2 <0.4.0-0"`, to: `  "engines": {\n    "node": ">=22.13.0",\n    "dsh": ">=0.1.5-alpha.2 <0.3.0-0"`, expect: 'engines.dsh 同时覆盖 0.2 与 0.3' },
+  { name: 'engines 又收窄到 <0.4.0-0（0.4 拒绝加载）', file: 'package.json', from: `  "engines": {\n    "node": ">=22.13.0",\n    "dsh": ">=0.1.5-alpha.2 <0.5.0-0"`, to: `  "engines": {\n    "node": ">=22.13.0",\n    "dsh": ">=0.1.5-alpha.2 <0.4.0-0"`, expect: 'engines.dsh 同时覆盖 0.2、0.3 与 0.4' },
   // 0.2.18 缺陷修复
   { name: 'SM-2 ease 公式符号又写反', file: 'lib/ebbinghaus.js', from: 'ease = clamp(ease + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)), 1.3, 2.8)', to: 'ease = clamp(ease + (0.1 - (5 - q) * 0.08 + (5 - q) * (5 - q) * 0.02), 1.3, 2.8)', expect: 'SM-2 q=3 时 ease 下降' },
   { name: 'STM 过期又按本地时区解析空格 UTC', file: 'lib/ebbinghaus.js', from: 'const created = parseDbTime(mem.created_at, now)', to: "const created = Date.parse(mem.created_at || '') || now", expect: 'STM 47 小时（空格 UTC）仍保持' },

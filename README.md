@@ -66,7 +66,7 @@ dsh plugin --profile desktop add https://github.com/Lumivox-wiz/memory-lattice/r
 dsh plugin --profile desktop add github:Lumivox-wiz/memory-lattice
 ```
 
-> **兼容性**：DSH `>=0.1.5-alpha.2 <0.4.0-0`，同一版本同时支持 DSH 0.2.x 与 DSH 0.3.x（含 0.3.0-rc）线
+> **兼容性**：DSH `>=0.1.5-alpha.2 <0.5.0-0`，同一版本同时支持 DSH 0.2.x、0.3.x（含 0.3.0-rc）与 0.4.x（含 0.4.0-rc.1）线
 > （0.2.17 起，含工具注册、提示词插值、事件形状与 API 路由鉴权的 0.3 适配）。
 > DSH 0.3 本身要求 Node `^24.22.3 || >=26.13.1`，那是宿主的门槛；插件自身仍只需 Node >=22.13。
 
@@ -145,7 +145,7 @@ pwsh -File deploy.ps1          # 拷贝进 profile + 注册 bundle（DSH_HOME �
 
 A concise English quick start; the detailed documentation above is in Chinese.
 
-- **Requirements**: DSH `>=0.1.5-alpha.2 <0.4.0-0`; the plugin itself needs Node `>=22.13` (DSH 0.3 has its own newer Node requirement, see Compatibility in the install section above).
+- **Requirements**: DSH `>=0.1.5-alpha.2 <0.5.0-0`; the plugin itself needs Node `>=22.13` (newer DSH lines have their own newer Node requirement, see Compatibility in the install section above).
 - **Install**: run `dsh plugin --profile desktop add memory-lattice`, or install the release tarball linked in the install section above; then fully quit and restart DSH Desktop (including the tray icon).
 - **Open**: Settings → Memory Lattice, or the Memory Lattice button in the sidebar footer.
 - **Interface language**: the UI ships in Simplified Chinese and English. Open the panel → **Settings** → **General preferences → Interface language**:

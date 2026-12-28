@@ -1807,12 +1807,12 @@ console.log('\n[18] dsh 0.3 compatibility')
 {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   // engines.dsh 是宿主兼容闸门的唯一判据（有它就忽略 peer）：必须同时盖住
-  // 0.2.x（Wang 实机 0.2.2-rc.5）与 0.3.0-rc 线，上界停在 0.4 前不无依据放宽。
-  check('engines.dsh 同时覆盖 0.2 与 0.3', pkg.engines?.dsh === '>=0.1.5-alpha.2 <0.4.0-0', pkg.engines?.dsh)
+  // 0.2.x（Wang 实机 0.2.2-rc.5）、0.3.0-rc 与官方 0.4.0-rc.1 线，上界停在 0.5 前不无依据放宽。
+  check('engines.dsh 同时覆盖 0.2、0.3 与 0.4', pkg.engines?.dsh === '>=0.1.5-alpha.2 <0.5.0-0', pkg.engines?.dsh)
   check('compatibility.dsh 与 engines 一致', pkg.dsh?.compatibility?.dsh === pkg.engines?.dsh, pkg.dsh?.compatibility?.dsh)
-  check('peer 范围覆盖 0.3（dsh-llm/dsh-tools）',
-    pkg.peerDependencies?.['@deepseek-ai/dsh-llm'] === '>=0.1.0-rc.2 <0.4.0-0'
-    && pkg.peerDependencies?.['@deepseek-ai/dsh-tools'] === '>=0.1.0-rc.2 <0.4.0-0',
+  check('peer 范围覆盖 0.3 与 0.4（dsh-llm/dsh-tools）',
+    pkg.peerDependencies?.['@deepseek-ai/dsh-llm'] === '>=0.1.0-rc.2 <0.5.0-0'
+    && pkg.peerDependencies?.['@deepseek-ai/dsh-tools'] === '>=0.1.0-rc.2 <0.5.0-0',
     JSON.stringify(pkg.peerDependencies))
 }
 
